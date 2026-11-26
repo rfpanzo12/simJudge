@@ -1,0 +1,42 @@
+# Configuração do SimJudge (Data Agent + Judge sobre o SIM)
+# Depois de editar, feche e abra o programa de novo.
+
+[modelos]
+# Modelo do Data Agent (gera a SQL)
+gerador = "qwen2.5-coder:14b"
+# Judge da configuração C3a (mesmo modelo do gerador)
+juiz_mesmo = "qwen2.5-coder:14b"
+# Judge da configuração C3b (outra família de modelos)
+juiz_outro = "gemma3:12b"
+# Modelo de embeddings usado para escolher os exemplos do prompt
+embeddings = "bge-m3"
+# Placa com menos de 10 GB? Troque por "qwen2.5-coder:7b" e "gemma3:4b".
+
+[ollama]
+endereco = "http://localhost:11434"
+# Tamanho do contexto em tokens (reduza para 4096 se faltar memória)
+contexto = 8192
+tempo_limite_s = 600
+manter_carregado = "30m"
+
+[sistema]
+# Número máximo de novas tentativas depois de uma rejeição
+k = 2
+# Quantos exemplos do conjunto de desenvolvimento entram no prompt
+n_exemplos = 3
+# Tempo máximo de execução de cada consulta (segundos)
+tempo_limite_sql_s = 10
+# Quantas linhas do resultado o Judge recebe
+linhas_para_juiz = 10
+# Porta da demonstração no navegador
+porta = 8765
+
+[dados]
+anos = [2018, 2019, 2020, 2021, 2022]
+uf = "SC"
+banco = "dados/sim_sc.duckdb"
+
+[avaliacao]
+# true: aceita resultado com colunas a mais, desde que contenha as colunas
+# da referência (por exemplo, nome e código do município)
+comparacao_tolerante = true

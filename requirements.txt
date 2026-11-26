@@ -1,0 +1,6 @@
+# Versões testadas (Python 3.11 a 3.13)
+langgraph==1.2.19
+duckdb==2.0.0
+sqlglot==30.29.0
+pyreaddbc==2.0.4
+dbfread==2.0.7

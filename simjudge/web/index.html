@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Agent + Judge · SIM</title>
+<style>
+:root {
+  --fundo: #f5f4f0;
+  --painel: #ffffff;
+  --texto: #1d2329;
+  --suave: #5c6670;
+  --linha: #e2e0da;
+  --destaque: #1f5f8b;
+  --destaque-claro: #e6f0f7;
+  --ok: #1e7a4c;
+  --ok-claro: #e4f3ea;
+  --alerta: #9a5b00;
+  --alerta-claro: #fbf0dc;
+  --erro: #a3312a;
+  --erro-claro: #f9e5e3;
+  --codigo: #f3f2ee;
+  --sombra: 0 1px 2px rgba(20, 30, 40, .06), 0 4px 16px rgba(20, 30, 40, .05);
+  --raio: 10px;
+  --mono: ui-monospace, "Cascadia Code", Consolas, "Liberation Mono", monospace;
+  --sans: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fundo: #15191d; --painel: #1d2328; --texto: #e7eaed; --suave: #9aa5af; --linha: #2e363d;
+    --destaque: #6fb2e0; --destaque-claro: #1c3346; --ok: #6cc796; --ok-claro: #17322a;
+    --alerta: #e6b35c; --alerta-claro: #3a2d14; --erro: #f08a80; --erro-claro: #3d1f1c;
+    --codigo: #161b20; --sombra: none;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fundo); color: var(--texto); font: 15px/1.5 var(--sans); }
+header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between;
+  padding: 18px 28px; border-bottom: 1px solid var(--linha); background: var(--painel); }
+header h1 { font-size: 19px; margin: 0; letter-spacing: -.01em; }
+header p { margin: 2px 0 0; color: var(--suave); font-size: 13.5px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--linha);
+  border-radius: 999px; font-size: 12.5px; color: var(--suave); background: var(--fundo); }
+.chip b { color: var(--texto); font-weight: 600; }
+.ponto { width: 8px; height: 8px; border-radius: 50%; background: var(--suave); }
+.ponto.ok { background: var(--ok); } .ponto.mal { background: var(--erro); } .ponto.meio { background: var(--alerta); }
+.aviso { margin: 16px 28px 0; padding: 10px 14px; border-radius: var(--raio); font-size: 14px;
+  background: var(--alerta-claro); color: var(--alerta); border: 1px solid color-mix(in srgb, var(--alerta) 30%, transparent); }
+.aviso.erro { background: var(--erro-claro); color: var(--erro); border-color: color-mix(in srgb, var(--erro) 30%, transparent); }
+main { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 20px; padding: 20px 28px 40px; align-items: start; }
+@media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 16px; } header { padding: 14px 16px; } .aviso { margin: 12px 16px 0; } }
+.painel { background: var(--painel); border: 1px solid var(--linha); border-radius: var(--raio); box-shadow: var(--sombra); }
+.entrada { padding: 18px; position: sticky; top: 16px; }
+@media (max-width: 860px) { .entrada { position: static; } }
+label.titulo { display: block; font-weight: 600; font-size: 13.5px; margin-bottom: 6px; }
+textarea { width: 100%; resize: vertical; min-height: 92px; padding: 10px 12px; font: inherit; color: inherit;
+  background: var(--fundo); border: 1px solid var(--linha); border-radius: 8px; }
+textarea:focus, button:focus-visible, .opcao:focus-within { outline: 2px solid var(--destaque); outline-offset: 1px; }
+.configs { border: 0; padding: 0; margin: 16px 0 0; display: grid; gap: 6px; }
+.configs legend { font-weight: 600; font-size: 13.5px; margin-bottom: 6px; }
+.opcao { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: start; padding: 8px 10px;
+  border: 1px solid var(--linha); border-radius: 8px; cursor: pointer; }
+.opcao input { margin-top: 4px; accent-color: var(--destaque); }
+.opcao:has(input:checked) { border-color: var(--destaque); background: var(--destaque-claro); }
+.opcao .nome { font-weight: 600; font-size: 13.5px; }
+.opcao.indisponivel { opacity: .5; cursor: not-allowed; }
+.opcao .desc { grid-column: 2; font-size: 12.5px; color: var(--suave); }
+button.principal { margin-top: 16px; width: 100%; padding: 10px 14px; font: 600 15px var(--sans); color: #fff;
+  background: var(--destaque); border: 0; border-radius: 8px; cursor: pointer; }
+@media (prefers-color-scheme: dark) { button.principal { color: #0d1a24; } }
+button.principal:disabled { opacity: .55; cursor: progress; }
+.exemplos h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--suave); margin: 22px 0 8px; }
+.exemplos ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.exemplos button { all: unset; display: block; cursor: pointer; font-size: 13.5px; padding: 7px 10px; border-radius: 7px;
+  border: 1px dashed var(--linha); width: 100%; box-sizing: border-box; }
+.exemplos button:hover { border-style: solid; border-color: var(--destaque); }
+.exemplos .nivel { font-size: 11px; color: var(--suave); margin-right: 6px; }
+.rastro { padding: 18px; min-height: 420px; display: grid; gap: 14px; align-content: start; }
+.vazio { color: var(--suave); text-align: center; padding: 70px 20px; }
+.vazio strong { display: block; color: var(--texto); font-size: 16px; margin-bottom: 6px; }
+.pergunta-atual { font-size: 16px; font-weight: 600; padding-bottom: 10px; border-bottom: 1px solid var(--linha); }
+.pergunta-atual span { display: block; font-size: 12.5px; font-weight: 400; color: var(--suave); margin-top: 2px; }
+.cartao { border: 1px solid var(--linha); border-radius: var(--raio); overflow: hidden; }
+.cartao > .topo { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; padding: 9px 14px;
+  background: var(--fundo); border-bottom: 1px solid var(--linha); font-size: 13.5px; }
+.cartao > .topo b { font-size: 14px; }
+.meta { color: var(--suave); font-size: 12.5px; }
+.corpo { padding: 12px 14px; display: grid; gap: 10px; }
+pre.sql { margin: 0; padding: 10px 12px; background: var(--codigo); border-radius: 8px; overflow-x: auto;
+  font: 13px/1.55 var(--mono); white-space: pre-wrap; word-break: break-word; }
+.kw { color: var(--destaque); font-weight: 600; } .str { color: var(--ok); } .num { color: var(--alerta); }
+.etapa { display: grid; grid-template-columns: 22px 1fr; gap: 8px; font-size: 14px; }
+.etapa .icone { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; margin-top: 1px; }
+.icone.ok { background: var(--ok); } .icone.mal { background: var(--erro); } .icone.info { background: var(--suave); }
+.etapa .titulo-etapa { font-weight: 600; }
+.etapa p { margin: 3px 0 0; color: var(--suave); }
+.etapa dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; font-size: 13.5px; }
+.etapa dt { color: var(--suave); } .etapa dd { margin: 0; }
+.selo { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
+.selo.confiavel { background: var(--ok-claro); color: var(--ok); }
+.selo.baixa { background: var(--alerta-claro); color: var(--alerta); }
+.selo.sem_verificacao { background: var(--destaque-claro); color: var(--destaque); }
+.tabela-envolta { overflow-x: auto; border: 1px solid var(--linha); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--linha); white-space: nowrap; }
+th { background: var(--fundo); font-weight: 600; position: sticky; top: 0; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+tr:last-child td { border-bottom: 0; }
+.final .resposta-unica { font-size: 30px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.exemplos-usados { font-size: 13px; color: var(--suave); }
+.exemplos-usados ol { margin: 6px 0 0; padding-left: 20px; }
+.sim { font-variant-numeric: tabular-nums; font-size: 11.5px; padding: 1px 6px; border-radius: 6px; background: var(--fundo); margin-left: 4px; }
+.carregando { display: flex; gap: 10px; align-items: center; color: var(--suave); font-size: 14px; padding: 4px 2px; }
+.roda { width: 16px; height: 16px; border: 2px solid var(--linha); border-top-color: var(--destaque); border-radius: 50%; animation: gira 0.8s linear infinite; }
+@keyframes gira { to { transform: rotate(360deg); } }
+.falha { background: var(--erro-claro); color: var(--erro); padding: 12px 14px; border-radius: var(--raio); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Data Agent + Judge</h1>
+    <p>Perguntas em linguagem natural sobre óbitos de residentes em Santa Catarina (SIM)</p>
+  </div>
+  <div class="chips" id="chips"><span class="chip"><span class="ponto"></span>Carregando...</span></div>
+</header>
+<div id="avisos"></div>
+<main>
+  <section class="painel entrada">
+    <label class="titulo" for="pergunta">Pergunta</label>
+    <textarea id="pergunta" placeholder="Ex.: Quantos óbitos por COVID-19 houve em 2021?"></textarea>
+    <fieldset class="configs" id="configs"><legend>Configuração</legend></fieldset>
+    <button class="principal" id="enviar">Perguntar</button>
+    <div class="exemplos"><h3>Experimente</h3><ul id="exemplos"></ul></div>
+  </section>
+  <section class="painel rastro" id="rastro" aria-live="polite">
+    <div class="vazio"><strong>Faça uma pergunta</strong>
+      O rastro mostra a SQL de cada tentativa, as checagens no banco, o veredito do Judge e a resposta final.</div>
+  </section>
+</main>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = (v) => typeof v === "number" ? v.toLocaleString("pt-BR", {maximumFractionDigits: 2}) : (v === null ? "NULL" : String(v));
+const PALAVRAS = /\b(SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|INNER|OUTER|ON|AND|OR|NOT|IN|IS|NULL|GROUP|BY|ORDER|HAVING|LIMIT|AS|COUNT|DISTINCT|SUM|AVG|MIN|MAX|ROUND|BETWEEN|LIKE|CASE|WHEN|THEN|ELSE|END|WITH|UNION|ALL|DESC|ASC|FILTER|OVER|PARTITION|ROW_NUMBER|CAST)\b/g;
+function realcar(sql) {
+  // Separa os textos entre aspas antes de escapar, para não confundir aspas com entidades HTML.
+  return String(sql).split(/('(?:[^']|'')*')/).map((parte, i) => {
+    if (i % 2 === 1) return `<span class="str">${esc(parte)}</span>`;
+    return esc(parte).replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="num">$1</span>').replace(PALAVRAS, '<span class="kw">$1</span>');
+  }).join("");
+}
+const NOMES_ERRO = {
+  sem_sql: "sem SQL", sintaxe: "erro de sintaxe", nao_select: "não é um SELECT", tabela_ou_coluna: "tabela ou coluna inexistente",
+  codigo_cid: "código da CID-10 inexistente", valor_inexistente: "valor inexistente", tempo_limite: "tempo-limite",
+  execucao: "erro de execução", resultado_vazio: "resultado vazio", resultado_implausivel: "resultado implausível",
+  tabela_juncao: "tabelas ou junções", filtro_tempo: "filtro de tempo", filtro_lugar: "filtro de lugar", filtro_causa: "filtro de causa",
+  filtro_idade_sexo_outros: "idade, sexo ou outros filtros", agregacao_calculo: "agregação ou cálculo",
+  agrupamento_ordenacao: "agrupamento ou ordenação", outro: "outro", nenhum: "nenhum"
+};
+let estado = null, cartoes = {}, ocupado = false;
+
+async function carregarEstado() {
+  const r = await fetch("/api/estado"); estado = await r.json();
+  const chips = [];
+  const b = estado.base;
+  if (b.pronta) chips.push(`<span class="chip"><span class="ponto ${b.sintetica ? "meio" : "ok"}"></span>Base <b>${b.sintetica ? "sintética" : "DATASUS"}</b> · ${fmt(b.total_obitos)} óbitos</span>`);
+  else chips.push(`<span class="chip"><span class="ponto mal"></span>Base <b>ausente</b></span>`);
+  const o = estado.ollama;
+  chips.push(`<span class="chip"><span class="ponto ${o.online ? (o.faltando.length ? "meio" : "ok") : "mal"}"></span>Ollama <b>${o.online ? "conectado" : "desligado"}</b></span>`);
+  chips.push(`<span class="chip">Gerador <b>${esc(estado.modelos.gerador)}</b></span>`);
+  $("#chips").innerHTML = chips.join("");
+  const avisos = [];
+  if (!b.pronta) avisos.push(`<div class="aviso erro">${esc(b.erro || "A base ainda não foi criada.")}</div>`);
+  else if (b.sintetica) avisos.push(`<div class="aviso">Base sintética: os números são inventados e servem só para testar o programa. Para dados reais, rode <b>preparar_dados.bat</b>.</div>`);
+  if (!o.online) avisos.push(`<div class="aviso erro">O Ollama não respondeu em ${esc(o.endereco)}. Abra o Ollama e recarregue esta página.</div>`);
+  else if (o.faltando.length) {
+    const soC3b = o.faltando.every(m => m === estado.modelos.juiz_outro);
+    if (soC3b) avisos.push(`<div class="aviso">A configuração C3b precisa do modelo <b>${esc(estado.modelos.juiz_outro)}</b>, que ainda não foi baixado. As outras funcionam normalmente. Para ativá-la: <code>ollama pull ${esc(estado.modelos.juiz_outro)}</code></div>`);
+    else avisos.push(`<div class="aviso">Modelos ainda não instalados: ${o.faltando.map(m => `<b>${esc(m)}</b>`).join(", ")}. No terminal: <code>ollama pull ${esc(o.faltando[0])}</code></div>`);
+  }
+  const falta = new Set(o.online ? o.faltando : []);
+  const indisponivel = (id) => falta.has(estado.modelos.gerador) || (id === "C3a" && falta.has(estado.modelos.juiz_mesmo)) || (id === "C3b" && falta.has(estado.modelos.juiz_outro));
+  $("#avisos").innerHTML = avisos.join("");
+  $("#configs").innerHTML = `<legend>Configuração</legend>` + estado.configuracoes.map((c, i) => {
+    let desc = c.descricao;
+    if (c.id === "C3a") desc += ` (${estado.modelos.juiz_mesmo})`;
+    if (c.id === "C3b") desc += ` (${estado.modelos.juiz_outro})`;
+    const off = indisponivel(c.id);
+    if (off) desc += " · modelo não instalado";
+    return `<label class="opcao${off ? " indisponivel" : ""}"><input type="radio" name="cfg" value="${c.id}" ${c.id === "C3a" && !off ? "checked" : ""} ${off ? "disabled" : ""}>
+      <span class="nome">${c.id}</span><span class="desc">${esc(desc)}</span></label>`;
+  }).join("");
+  $("#exemplos").innerHTML = estado.exemplos.map(e =>
+    `<li><button type="button" data-p="${esc(e.pergunta)}"><span class="nivel">nível ${e.nivel}</span>${esc(e.pergunta)}</button></li>`).join("");
+  document.querySelectorAll("#exemplos button").forEach(bt => bt.addEventListener("click", () => {
+    $("#pergunta").value = bt.dataset.p; $("#pergunta").focus();
+  }));
+}
+
+function carregando(texto) {
+  let el = $("#carregando");
+  if (!el) { el = document.createElement("div"); el.id = "carregando"; el.className = "carregando"; }
+  el.innerHTML = `<span class="roda"></span>${esc(texto)}`;
+  $("#rastro").appendChild(el);
+}
+function pararCarregando() { const el = $("#carregando"); if (el) el.remove(); }
+
+function cartaoTentativa(n) {
+  if (!cartoes[n]) {
+    const el = document.createElement("div"); el.className = "cartao";
+    el.innerHTML = `<div class="topo"><b>Tentativa ${n}</b><span class="meta"></span></div><div class="corpo"></div>`;
+    $("#rastro").appendChild(el); cartoes[n] = el;
+  }
+  return cartoes[n];
+}
+
+function tabela(colunas, linhas, total) {
+  if (!colunas || !colunas.length) return "";
+  if (linhas.length === 1 && colunas.length === 1) return `<div class="resposta-unica">${esc(fmt(linhas[0][0]))}</div>`;
+  const numerico = colunas.map((_, j) => linhas.every(l => l[j] === null || typeof l[j] === "number"));
+  const cab = colunas.map((c, j) => `<th class="${numerico[j] ? "n" : ""}">${esc(c)}</th>`).join("");
+  const corpo = linhas.slice(0, 50).map(l => `<tr>${l.map((v, j) => `<td class="${numerico[j] ? "n" : ""}">${esc(fmt(v))}</td>`).join("")}</tr>`).join("");
+  const extra = total > 50 ? `<p class="meta">Mostrando 50 de ${fmt(total)} linhas.</p>` : "";
+  return `<div class="tabela-envolta"><table><thead><tr>${cab}</tr></thead><tbody>${corpo}</tbody></table></div>${extra}`;
+}
+
+function etapa(ok, titulo, detalhe) {
+  return `<div class="etapa"><span class="icone ${ok === null ? "info" : ok ? "ok" : "mal"}">${ok === null ? "i" : ok ? "✓" : "✕"}</span>
+    <div><div class="titulo-etapa">${titulo}</div>${detalhe || ""}</div></div>`;
+}
+
+function render(ev) {
+  pararCarregando();
+  if (ev.tipo === "exemplos") {
+    const el = document.createElement("div"); el.className = "exemplos-usados";
+    const modo = ev.modo === "embeddings" ? "por embeddings" : "por palavras";
+    el.innerHTML = `Exemplos no prompt (escolhidos ${modo}):<ol>${ev.exemplos.map(e =>
+      `<li>${esc(e.pergunta)}<span class="sim">${fmt(e.similaridade)}</span></li>`).join("")}</ol>`;
+    $("#rastro").appendChild(el);
+    carregando("Data Agent escrevendo a consulta...");
+  } else if (ev.tipo === "geracao") {
+    const c = cartaoTentativa(ev.tentativa);
+    $(".meta", c).textContent = `${ev.modelo} · ${ev.cache ? "do cache" : fmt(ev.segundos) + " s"}`;
+    $(".corpo", c).insertAdjacentHTML("beforeend", `<pre class="sql">${realcar(ev.sql || "(vazia)")}</pre>`);
+    carregando("Conferindo a consulta no banco...");
+  } else if (ev.tipo === "camada1") {
+    const c = cartaoTentativa(ev.tentativa);
+    let html;
+    if (ev.ok) {
+      const t = ev.completa ? "Camada 1: checagens no banco aprovadas" : "Consulta executada (C1 não verifica)";
+      html = etapa(ev.completa ? true : null, t, `<p>${fmt(ev.total_linhas)} linha(s) em ${fmt(ev.segundos)} s</p>`);
+    } else {
+      html = etapa(false, `Camada 1: ${esc(NOMES_ERRO[ev.tipo_erro] || ev.tipo_erro)}`, `<p>${esc(ev.mensagem)}</p>`);
+    }
+    $(".corpo", c).insertAdjacentHTML("beforeend", html);
+    if (ev.ok && ev.completa) carregando("Revisando o sentido da consulta...");
+    else if (!ev.ok && ev.completa) carregando("Pedindo uma nova consulta ao Data Agent...");
+  } else if (ev.tipo === "camada2") {
+    const c = cartaoTentativa(ev.tentativa);
+    const aprovou = ev.decisao === "aprovar";
+    const quem = ev.revisor === "Judge" ? `Judge (${esc(ev.modelo)})` : "Revisão do próprio gerador";
+    let det = `<p>${esc(ev.justificativa)}</p>`;
+    if (!aprovou) det += `<dl><dt>Tipo</dt><dd>${esc(NOMES_ERRO[ev.tipo_erro] || ev.tipo_erro)}</dd>
+      ${ev.clausula ? `<dt>Cláusula</dt><dd>${esc(ev.clausula)}</dd>` : ""}
+      ${ev.sugestao ? `<dt>Sugestão</dt><dd>${esc(ev.sugestao)}</dd>` : ""}</dl>`;
+    $(".corpo", c).insertAdjacentHTML("beforeend", etapa(aprovou, `${quem}: ${aprovou ? "aprovou" : "rejeitou"}`, det));
+    if (!aprovou) carregando("Pedindo uma nova consulta ao Data Agent...");
+    else carregando("Montando a resposta...");
+  } else if (ev.tipo === "final") {
+    const rotulos = {confiavel: "Confiável", baixa: "Baixa confiança", sem_verificacao: "Sem verificação"};
+    const el = document.createElement("div"); el.className = "cartao final";
+    const corpo = ev.erro ? `<div class="falha">${esc(ev.erro)}</div>` : tabela(ev.colunas, ev.linhas, ev.total_linhas);
+    const nota = ev.confianca === "baixa" ? `<p class="meta">O verificador rejeitou todas as tentativas. Confira a resposta antes de usar.</p>` : "";
+    el.innerHTML = `<div class="topo"><b>Resposta <span class="selo ${ev.confianca}">${rotulos[ev.confianca]}</span></b>
+      <span class="meta">${ev.tentativas} tentativa(s) · ${ev.chamadas} chamada(s) ao modelo · ${fmt(ev.segundos_llm)} s no modelo</span></div>
+      <div class="corpo">${corpo}${nota}</div>`;
+    $("#rastro").appendChild(el);
+  } else if (ev.tipo === "erro") {
+    const el = document.createElement("div"); el.className = "falha"; el.textContent = ev.mensagem;
+    $("#rastro").appendChild(el);
+  }
+}
+
+async function perguntar() {
+  const pergunta = $("#pergunta").value.trim();
+  if (!pergunta || ocupado) return;
+  const configuracao = document.querySelector("input[name=cfg]:checked")?.value || "C3a";
+  ocupado = true; $("#enviar").disabled = true; cartoes = {};
+  const desc = estado?.configuracoes.find(c => c.id === configuracao)?.descricao || "";
+  $("#rastro").innerHTML = `<div class="pergunta-atual">${esc(pergunta)}<span>${configuracao} · ${esc(desc)}</span></div>`;
+  carregando("Escolhendo exemplos parecidos...");
+  if (window.innerWidth < 860) $("#rastro").scrollIntoView({behavior: "smooth", block: "start"});
+  try {
+    const resp = await fetch("/api/perguntar", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({pergunta, configuracao})});
+    if (!resp.ok) { const d = await resp.json(); render({tipo: "erro", mensagem: d.erro || "Erro no servidor."}); return; }
+    const leitor = resp.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const {value, done} = await leitor.read();
+      if (done) break;
+      buf += dec.decode(value, {stream: true});
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const linha = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (linha.trim()) render(JSON.parse(linha));
+      }
+    }
+  } catch (e) {
+    render({tipo: "erro", mensagem: "A conexão com o programa caiu. A janela do SimJudge ainda está aberta?"});
+  } finally {
+    pararCarregando(); ocupado = false; $("#enviar").disabled = false;
+  }
+}
+
+$("#enviar").addEventListener("click", perguntar);
+$("#pergunta").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) perguntar(); });
+carregarEstado().catch(() => { $("#chips").innerHTML = '<span class="chip"><span class="ponto mal"></span>Servidor indisponível</span>'; });
+</script>
+</body>
+</html>

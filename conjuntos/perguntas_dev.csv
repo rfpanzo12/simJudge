@@ -1,0 +1,31 @@
+﻿id;nivel;pergunta;sql;ordenado
+d01;1;Quantos óbitos de residentes em Santa Catarina foram registrados em 2019?;SELECT COUNT(*) AS obitos FROM obitos WHERE ano_obito = 2019;0
+d02;1;Quantas mulheres morreram em 2021?;SELECT COUNT(*) AS obitos FROM obitos WHERE sexo = 'Feminino' AND ano_obito = 2021;0
+d03;1;Quantos óbitos de moradores de Blumenau houve em 2020?;SELECT COUNT(*) AS obitos FROM obitos o JOIN municipios m ON m.cod_mun = o.cod_mun_res WHERE m.nome = 'Blumenau' AND m.uf = 'SC' AND o.ano_obito = 2020;0
+d04;1;Quantos óbitos ocorreram em domicílio em 2018?;SELECT COUNT(*) AS obitos FROM obitos WHERE local_ocorrencia = 'Domicílio' AND ano_obito = 2018;0
+d05;1;Quantos óbitos ocorreram em hospitais de Florianópolis em 2022?;SELECT COUNT(*) AS obitos FROM obitos o JOIN municipios m ON m.cod_mun = o.cod_mun_ocor WHERE m.nome = 'Florianópolis' AND m.uf = 'SC' AND o.local_ocorrencia = 'Hospital' AND o.ano_obito = 2022;0
+d06;1;Quantos óbitos de residentes de Santa Catarina ocorreram fora do estado em 2021?;SELECT COUNT(*) AS obitos FROM obitos WHERE cod_mun_ocor NOT LIKE '42%' AND ano_obito = 2021;0
+d07;1;Quantos óbitos de pessoas de raça/cor preta houve em 2022?;SELECT COUNT(*) AS obitos FROM obitos WHERE raca_cor = 'Preta' AND ano_obito = 2022;0
+d08;2;Quantos óbitos houve em cada ano?;SELECT ano_obito, COUNT(*) AS obitos FROM obitos GROUP BY ano_obito ORDER BY ano_obito;0
+d09;2;Como os óbitos de 2020 se distribuem por sexo?;SELECT sexo, COUNT(*) AS obitos FROM obitos WHERE ano_obito = 2020 GROUP BY sexo ORDER BY obitos DESC;0
+d10;2;Quais os cinco municípios de residência com mais óbitos em 2019?;SELECT m.nome, COUNT(*) AS obitos FROM obitos o JOIN municipios m ON m.cod_mun = o.cod_mun_res WHERE o.ano_obito = 2019 GROUP BY m.nome ORDER BY obitos DESC, m.nome LIMIT 5;0
+d11;2;Quais as dez causas básicas (categorias da CID-10) mais frequentes em 2018?;SELECT causa_basica_categoria, COUNT(*) AS obitos FROM obitos WHERE ano_obito = 2018 GROUP BY causa_basica_categoria ORDER BY obitos DESC, causa_basica_categoria LIMIT 10;0
+d12;2;Quantos óbitos houve em cada local de ocorrência em 2021, do maior para o menor?;SELECT local_ocorrencia, COUNT(*) AS obitos FROM obitos WHERE ano_obito = 2021 GROUP BY local_ocorrencia ORDER BY obitos DESC, local_ocorrencia;1
+d13;2;Em que mês de 2021 houve mais óbitos?;SELECT mes_obito, COUNT(*) AS obitos FROM obitos WHERE ano_obito = 2021 GROUP BY mes_obito ORDER BY obitos DESC, mes_obito LIMIT 1;0
+d14;2;Quantos óbitos houve por escolaridade em 2022?;SELECT escolaridade, COUNT(*) AS obitos FROM obitos WHERE ano_obito = 2022 GROUP BY escolaridade ORDER BY obitos DESC;0
+d15;3;Quantos óbitos por doenças do aparelho circulatório houve em 2019?;SELECT COUNT(*) AS obitos FROM obitos WHERE causa_basica_categoria BETWEEN 'I00' AND 'I99' AND ano_obito = 2019;0
+d16;3;Quantos óbitos por COVID-19 foram registrados em 2021?;SELECT COUNT(*) AS obitos FROM obitos WHERE causa_basica = 'B342' AND ano_obito = 2021;0
+d17;3;Quantos óbitos infantis (menores de 1 ano) houve em 2020?;SELECT COUNT(*) AS obitos FROM obitos WHERE idade_anos = 0 AND ano_obito = 2020;0
+d18;3;Quantos idosos morreram de câncer em 2022?;SELECT COUNT(*) AS obitos FROM obitos WHERE idade_anos >= 60 AND causa_basica_categoria BETWEEN 'C00' AND 'C97' AND ano_obito = 2022;0
+d19;3;Quantos homens de 15 a 29 anos morreram por agressões em 2019?;SELECT COUNT(*) AS obitos FROM obitos WHERE sexo = 'Masculino' AND idade_anos BETWEEN 15 AND 29 AND causa_basica_categoria BETWEEN 'X85' AND 'Y09' AND ano_obito = 2019;0
+d20;3;Quantos óbitos houve em cada capítulo da CID-10 em 2020?;SELECT c.capitulo, c.descricao, COUNT(*) AS obitos FROM obitos o JOIN cid10_capitulos c ON o.causa_basica_categoria BETWEEN c.categoria_inicial AND c.categoria_final WHERE o.ano_obito = 2020 GROUP BY c.numero, c.capitulo, c.descricao ORDER BY obitos DESC;0
+d21;3;Em quantos óbitos de 2021 o diabetes foi mencionado em alguma linha da declaração?;SELECT COUNT(DISTINCT cm.id_obito) AS obitos FROM causas_mencionadas cm JOIN obitos o ON o.id_obito = cm.id_obito WHERE cm.categoria BETWEEN 'E10' AND 'E14' AND o.ano_obito = 2021;0
+d22;3;Quantas mulheres de 30 a 59 anos morreram de câncer de mama em 2018?;SELECT COUNT(*) AS obitos FROM obitos WHERE sexo = 'Feminino' AND idade_anos BETWEEN 30 AND 59 AND causa_basica_categoria = 'C50' AND ano_obito = 2018;0
+d23;4;Qual a proporção de óbitos ocorridos em hospital em 2022?;SELECT ROUND(100.0 * COUNT(*) FILTER (WHERE local_ocorrencia = 'Hospital') / COUNT(*), 2) AS proporcao FROM obitos WHERE ano_obito = 2022;0
+d24;4;Qual foi a variação percentual do total de óbitos entre 2019 e 2021?;SELECT ROUND(100.0 * (COUNT(*) FILTER (WHERE o.ano_obito = 2021) - COUNT(*) FILTER (WHERE o.ano_obito = 2019)) / COUNT(*) FILTER (WHERE o.ano_obito = 2019), 2) AS variacao_percentual FROM obitos o;0
+d25;4;Qual a série mensal de óbitos por COVID-19 em 2020?;SELECT mes_obito, COUNT(*) AS obitos FROM obitos WHERE causa_basica = 'B342' AND ano_obito = 2020 GROUP BY mes_obito ORDER BY mes_obito;0
+d26;4;Qual a proporção de óbitos por COVID-19 em cada ano, de 2020 a 2022?;SELECT ano_obito, ROUND(100.0 * COUNT(*) FILTER (WHERE causa_basica = 'B342') / COUNT(*), 2) AS proporcao FROM obitos WHERE ano_obito BETWEEN 2020 AND 2022 GROUP BY ano_obito ORDER BY ano_obito;0
+d27;4;Quantos óbitos por doenças do aparelho respiratório houve em cada ano?;SELECT ano_obito, COUNT(*) AS obitos FROM obitos WHERE causa_basica_categoria BETWEEN 'J00' AND 'J99' GROUP BY ano_obito ORDER BY ano_obito;0
+d28;4;Qual a razão entre óbitos masculinos e femininos em 2019?;SELECT ROUND(1.0 * COUNT(*) FILTER (WHERE sexo = 'Masculino') / COUNT(*) FILTER (WHERE sexo = 'Feminino'), 2) AS razao FROM obitos WHERE ano_obito = 2019;0
+d29;4;Quantos óbitos por doenças cerebrovasculares houve em 2019 e em 2020?;SELECT ano_obito, COUNT(*) AS obitos FROM obitos WHERE causa_basica_categoria BETWEEN 'I60' AND 'I69' AND ano_obito IN (2019, 2020) GROUP BY ano_obito ORDER BY ano_obito;0
+d30;4;Qual a proporção de óbitos com causa mal definida em cada ano?;SELECT ano_obito, ROUND(100.0 * COUNT(*) FILTER (WHERE causa_basica_categoria BETWEEN 'R00' AND 'R99') / COUNT(*), 2) AS proporcao FROM obitos GROUP BY ano_obito ORDER BY ano_obito;0
