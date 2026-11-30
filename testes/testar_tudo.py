@@ -30,8 +30,10 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "testes"))
 
 from simjudge import camada1  # noqa: E402
-from simjudge.avaliacao import (acuracia_prevista, avaliar, holm, mcnemar_exato,  # noqa: E402
-                                resultados_iguais)
+from simjudge.avaliacao import (ARQUIVO_REVISAO, acuracia_prevista, aplicar_revisao, avaliar,  # noqa: E402
+                                carregar_registros, diferencas_estruturais, escrever_relatorio, holm,
+                                ic_diferenca_pareada, mcnemar_exato, resultados_iguais, wilson)
+from simjudge.dados import _regioes_da_pasta  # noqa: E402
 from simjudge.banco import Banco  # noqa: E402
 from simjudge.config import carregar, garantir_conjuntos  # noqa: E402
 from simjudge.exemplos import ler_perguntas  # noqa: E402
@@ -75,6 +77,99 @@ def teste_comparacao():
     confere(abs(acuracia_prevista(0.5, 0.2, 0.3, 0) - 0.5) < 1e-9, "Acc_0 = p")
     confere(abs(acuracia_prevista(0.5, 0.2, 0.3, 2) - 0.68125) < 1e-4, "Acc_2 do exemplo do artigo (0,68)")
     confere(abs(acuracia_prevista(0.5, 0.6, 0.6, 2) - 0.425) < 1e-4, "Acc_2 com juiz ruim (0,43)")
+    lo, hi = wilson(81, 263)
+    confere(abs(lo - 0.2553) < 1e-4 and abs(hi - 0.3662) < 1e-4, f"Wilson 81/263 = {lo:.4f}–{hi:.4f} (Newcombe 1998: 0,2553–0,3662)")
+    confere(wilson(0, 0) is None and wilson(10, 10)[1] > 0.9999, "Wilson nos extremos")
+    # Tabela III de Newcombe (1998, Stat. Med. 17:2635), método 10
+    tabela = [((36, 12, 2, 0), (0.0569, 0.3404)), ((20, 12, 2, 16), (0.0562, 0.3292)),
+              ((36, 14, 0, 0), (0.1528, 0.4167)), ((0, 30, 0, 0), (0.8395, 1.0)),
+              ((54, 0, 0, 0), (-0.0664, 0.0664)), ((27, 0, 0, 27), (-0.0351, 0.0351))]
+    certos = all(abs(ic_diferenca_pareada(*t)[1] - lo) < 1e-4 and abs(ic_diferenca_pareada(*t)[2] - hi) < 1e-4
+                 for t, (lo, hi) in tabela)
+    confere(certos, "IC da diferença pareada = método 10 de Newcombe (6 exemplos publicados)")
+
+
+def teste_revisao_manual(cfg):
+    """Testa a revisão manual: diferenças de estrutura e decisões aplicadas.
+
+    Args:
+        cfg: Configuração usada na avaliação simulada.
+    """
+    print("\n[revisão manual de falsos positivos]")
+    ref = "SELECT COUNT(*) AS obitos FROM obitos WHERE causa_basica_categoria BETWEEN 'I00' AND 'I99' AND ano_obito = 2020"
+    confere(diferencas_estruturais(ref, ref.replace("SELECT COUNT(*) AS obitos FROM", "select  count(*) as n from") + ";") == [],
+            "mesma estrutura (só apelido, caixa e ';') não vai para revisão")
+    dif = diferencas_estruturais(ref, "SELECT COUNT(*) FROM obitos WHERE causa_basica LIKE 'I%' AND ano_obito = 2020")
+    confere(any(d.startswith("colunas") for d in dif) and any(d.startswith("valores") for d in dif),
+            f"aponta coluna e valores diferentes ({len(dif)} diferenças)")
+    confere(diferencas_estruturais("SELECT 1", "SELECT (") == ["não consegui analisar uma das consultas"],
+            "SQL que não analisa vai para revisão")
+    pasta = cfg.pasta_resultados
+    registros = carregar_registros(pasta / "respostas.jsonl")
+    arquivo = pasta / ARQUIVO_REVISAO
+    import csv
+    with open(arquivo, encoding="utf-8-sig") as f:
+        linhas = list(csv.DictReader(f, delimiter=";"))
+    confere(len(linhas) > 0, f"{ARQUIVO_REVISAO} gerado com {len(linhas)} caso(s)")
+    if not linhas:
+        return
+    antes = json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))["metricas"]
+    linhas[0]["decisao"] = "Errada"
+    linhas[0]["observacao"] = "teste"
+    with open(arquivo, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(linhas[0].keys()), delimiter=";")
+        w.writeheader()
+        w.writerows(linhas)
+    escrever_relatorio(registros, pasta, cfg.k)
+    depois_json = json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))
+    depois = depois_json["metricas"]
+    with open(arquivo, encoding="utf-8-sig") as f:
+        relidas = list(csv.DictReader(f, delimiter=";"))
+    marcada = [l for l in relidas if l["id"] == linhas[0]["id"] and l["sql_gerada"] == linhas[0]["sql_gerada"]]
+    confere(marcada and marcada[0]["decisao"] == "Errada" and marcada[0]["observacao"] == "teste",
+            "decisão e observação preservadas ao refazer o relatório")
+    confere(depois_json["revisao_manual"]["errada"] == 1, "decisão 'errada' contada")
+    caiu = sum(antes[c]["acertos"] - depois[c]["acertos"] for c in antes)
+    afetadas = sum(1 for r in registros if r["id"] == linhas[0]["id"]
+                   and " ".join((r["sql_final"] or "").split()).rstrip(";").strip() == " ".join(linhas[0]["sql_gerada"].split()).rstrip(";").strip())
+    confere(caiu == afetadas and all(depois[c]["acertos"] <= antes[c]["acertos"] for c in antes),
+            f"acertos finais caem só nas respostas marcadas ({caiu} = {afetadas})")
+    ajustados = aplicar_revisao(registros, {(linhas[0]["id"], " ".join(linhas[0]["sql_gerada"].split()).rstrip(";").strip()):
+                                            {"decisao": "errada"}})
+    confere(all(r["correta_final"] == r["tentativas"][-1]["correta"] for r in ajustados),
+            "acerto final coerente com a última tentativa")
+    arquivo.unlink()
+    escrever_relatorio(registros, pasta, cfg.k)
+    relatorio = (pasta / "relatorio.md").read_text(encoding="utf-8")
+    confere("IC 95%" in relatorio and "Revisão manual" in relatorio and "IC 95% da diferença" in relatorio,
+            "relatório traz ICs e a seção de revisão manual")
+
+
+def teste_regioes(banco):
+    """Testa a região de saúde: tabela, esquema, camada 1 e leitura do DATASUS.
+
+    Args:
+        banco: Base sintética.
+    """
+    print("\n[região de saúde]")
+    cols = [c for c, _ in banco.colunas.get("municipios", [])]
+    confere("regiao_saude" in cols and "cod_regiao_saude" in cols, "municipios tem cod_regiao_saude e regiao_saude")
+    confere(len(banco.regioes_sc) >= 10, f"{len(banco.regioes_sc)} regiões de saúde em SC na base")
+    confere("Grande Florianópolis" in banco.esquema_texto(), "valores das regiões aparecem no esquema do prompt")
+    r = banco.executar("SELECT m.regiao_saude, COUNT(*) AS n FROM obitos o JOIN municipios m ON m.cod_mun = o.cod_mun_res "
+                       "WHERE o.ano_obito = 2020 GROUP BY 1 ORDER BY 2 DESC")
+    confere(r.ok and len(r.linhas) >= 10 and all(l[0] for l in r.linhas), "óbitos por região de saúde (nenhum sem região)")
+    erro, _ = camada1.checar_valores(camada1.analisar(
+        "SELECT COUNT(*) FROM obitos o JOIN municipios m ON m.cod_mun = o.cod_mun_res WHERE m.regiao_saude = 'Grande Florianopolis'")[2], banco)
+    confere(erro == "valor_inexistente", "camada 1 aponta região com grafia errada")
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        pasta = Path(tmp)
+        (pasta / "TB_REGSAUD.CSV").write_bytes("CO_REGSAUD;CO_UF;DS_NOME\n42001;42;Extremo Oeste\n42007;42;Grande Florianópolis\n".encode("latin-1"))
+        (pasta / "rl_municip_regsaud.csv").write_text("CO_MUNICIP;CO_REGSAUD\n420540;42007\n421720;42001\n", encoding="latin-1")
+        mapa = _regioes_da_pasta(pasta)
+    confere(mapa == {"420540": ("42007", "Grande Florianópolis"), "421720": ("42001", "Extremo Oeste")},
+            "lê tb_regsaud e rl_municip_regsaud no formato do DATASUS (latin-1, qualquer caixa)")
 
 
 def teste_camada1(banco):
@@ -323,10 +418,12 @@ def main():
     banco = Banco(cfg.caminho_banco)
     teste_comparacao()
     teste_camada1(banco)
+    teste_regioes(banco)
     perguntas, banco = teste_grafo(cfg)
     teste_cliente_ollama(cfg)
     teste_servidor(cfg, perguntas, banco)
     teste_avaliacao(cfg, perguntas, banco)
+    teste_revisao_manual(cfg)
     print("\n" + ("TODOS OS TESTES PASSARAM" if not FALHAS else f"{len(FALHAS)} FALHA(S):\n  " + "\n  ".join(FALHAS)))
     return 1 if FALHAS else 0
 

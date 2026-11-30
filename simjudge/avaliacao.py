@@ -15,15 +15,20 @@ Attributes:
 
 from __future__ import annotations
 
+import copy
 import csv
 import json
 import math
 import re
 import time
+import unicodedata
 from collections import Counter
 from datetime import datetime
 from itertools import combinations
 from pathlib import Path
+
+import sqlglot
+from sqlglot import exp
 
 from .config import CONFIGURACOES, Config
 from .exemplos import ler_perguntas
@@ -227,6 +232,65 @@ def holm(valores_p: list[float]) -> list[float]:
     return ajustados
 
 
+Z95 = 1.959963984540054
+
+
+def wilson(acertos: int, n: int, z: float = Z95) -> tuple[float, float] | None:
+    """Intervalo de confiança de Wilson para uma proporção.
+
+    Args:
+        acertos: Número de acertos.
+        n: Número de tentativas.
+        z: Quantil da normal (1,96 para 95%).
+
+    Returns:
+        Os limites (inferior, superior) entre 0 e 1, ou None se ``n`` for zero.
+    """
+    if n == 0:
+        return None
+    p = acertos / n
+    den = 1 + z * z / n
+    centro = (p + z * z / (2 * n)) / den
+    meia = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    return max(0.0, centro - meia), min(1.0, centro + meia)
+
+
+def ic_diferenca_pareada(a: int, b: int, c: int, d: int, z: float = Z95) -> tuple[float, float, float] | None:
+    """Diferença entre duas acurácias pareadas, com IC pelo método 10 de Newcombe.
+
+    Usa os intervalos de Wilson de cada proporção e a correlação entre os pares,
+    com a correção de continuidade de φ que o método prevê quando ``a*d > b*c``
+    (Newcombe, 1998, Statistics in Medicine 17:2635). A diferença é ``p1 - p2``,
+    com ``p1 = (a + b) / n`` e ``p2 = (a + c) / n``.
+
+    Args:
+        a: Perguntas em que as duas configurações acertaram.
+        b: Perguntas em que só a primeira acertou.
+        c: Perguntas em que só a segunda acertou.
+        d: Perguntas em que nenhuma acertou.
+        z: Quantil da normal (1,96 para 95%).
+
+    Returns:
+        ``(diferença, limite inferior, limite superior)``, ou None se não houver
+        perguntas.
+    """
+    n = a + b + c + d
+    if n == 0:
+        return None
+    p1, p2 = (a + b) / n, (a + c) / n
+    l1, u1 = wilson(a + b, n, z)
+    l2, u2 = wilson(a + c, n, z)
+    den = (a + b) * (c + d) * (a + c) * (b + d)
+    num = a * d - b * c
+    if num > 0:  # correção de continuidade do método 10
+        num = max(num - n / 2, 0.0)
+    phi = num / math.sqrt(den) if den > 0 else 0.0
+    delta = math.sqrt(max(0.0, (p1 - l1) ** 2 - 2 * phi * (p1 - l1) * (u2 - p2) + (u2 - p2) ** 2))
+    eps = math.sqrt(max(0.0, (u1 - p1) ** 2 - 2 * phi * (u1 - p1) * (p2 - l2) + (p2 - l2) ** 2))
+    dif = p1 - p2
+    return dif, max(-1.0, dif - delta), min(1.0, dif + eps)
+
+
 def acuracia_prevista(p: float, q: float, s: float, k: int) -> float:
     """Calcula a acurácia esperada pelo modelo de Zheng et al. (AC-SQL).
 
@@ -244,6 +308,249 @@ def acuracia_prevista(p: float, q: float, s: float, k: int) -> float:
     """
     r = 1 - p * (1 - q) - (1 - p) * s
     return p * (1 - q) * sum(r ** i for i in range(k + 1)) + r ** k * p * q
+
+
+# ------------------------------------------------------- revisão manual
+ARQUIVO_REVISAO = "revisao_manual.csv"
+_AGREGACOES = (exp.Count, exp.Sum, exp.Avg, exp.Min, exp.Max)
+
+
+def chave_sql(sql: str | None) -> str:
+    """Normaliza os espaços de uma consulta, para identificar a mesma SQL.
+
+    Args:
+        sql: Consulta, ou None.
+
+    Returns:
+        A consulta numa linha só, sem ``;`` no fim.
+    """
+    return " ".join((sql or "").split()).rstrip(";").strip()
+
+
+def _tracos(sql: str) -> dict | None:
+    """Extrai os elementos estruturais de uma consulta.
+
+    Args:
+        sql: Consulta no dialeto do DuckDB.
+
+    Returns:
+        Um dicionário com os conjuntos de tabelas, colunas (sem os apelidos),
+        valores literais, agregações e cláusulas, ou None se a consulta não
+        puder ser analisada.
+    """
+    try:
+        arvores = [a for a in sqlglot.parse(sql, read="duckdb") if a is not None]
+    except sqlglot.errors.SqlglotError:
+        return None
+    if not arvores:
+        return None
+    arvore = arvores[0]
+    apelidos = {a.alias.lower() for a in arvore.find_all(exp.Alias) if a.alias}
+    ctes = {c.alias_or_name.lower() for c in arvore.find_all(exp.CTE)}
+    literais = set()
+    for lit in arvore.find_all(exp.Literal):
+        if lit.is_string:
+            literais.add(f"'{lit.this}'")
+        else:
+            try:
+                f = float(lit.this)
+                literais.add(str(int(f)) if f.is_integer() else repr(f))
+            except ValueError:
+                literais.add(lit.this)
+    agregacoes = set()
+    for ag in arvore.find_all(*_AGREGACOES):
+        nome = type(ag).__name__.upper()
+        if isinstance(ag, exp.Count) and ag.find(exp.Distinct):
+            nome = "COUNT DISTINCT"
+        agregacoes.add(nome)
+    clausulas = set()
+    for nome, tipo in (("GROUP BY", exp.Group), ("HAVING", exp.Having), ("ORDER BY", exp.Order),
+                       ("LIMIT", exp.Limit), ("janela", exp.Window), ("subconsulta", exp.Subquery),
+                       ("UNION", exp.Union)):
+        if arvore.find(tipo):
+            clausulas.add(nome)
+    return {
+        "tabelas": {t.name.lower() for t in arvore.find_all(exp.Table)} - ctes,
+        "colunas": {c.name.lower() for c in arvore.find_all(exp.Column) if c.name and c.name.lower() not in apelidos},
+        "valores": literais,
+        "agregações": agregacoes,
+        "cláusulas": clausulas,
+    }
+
+
+def _fmt(conjunto: set) -> str:
+    """Formata um conjunto em ordem alfabética, entre chaves.
+
+    Args:
+        conjunto: Conjunto de textos.
+
+    Returns:
+        Texto como ``"{ano_obito, sexo}"``.
+    """
+    return "{" + ", ".join(sorted(conjunto)) + "}" if conjunto else "{}"
+
+
+def diferencas_estruturais(sql_ref: str, sql_gerada: str) -> list[str]:
+    """Lista o que difere na estrutura de duas consultas.
+
+    Compara tabelas, colunas, valores literais, agregações e cláusulas. Apelidos,
+    maiúsculas e espaços não contam.
+
+    Args:
+        sql_ref: Consulta de referência.
+        sql_gerada: Consulta gerada.
+
+    Returns:
+        Uma descrição por elemento que difere; vazia se as duas tiverem a mesma
+        estrutura.
+    """
+    if chave_sql(sql_ref).lower() == chave_sql(sql_gerada).lower():
+        return []
+    a, b = _tracos(sql_ref), _tracos(sql_gerada)
+    if a is None or b is None:
+        return ["não consegui analisar uma das consultas"]
+    saida = []
+    for campo in a:
+        so_ref, so_ger = a[campo] - b[campo], b[campo] - a[campo]
+        if so_ref or so_ger:
+            partes = []
+            if so_ref:
+                partes.append(f"só na referência {_fmt(so_ref)}")
+            if so_ger:
+                partes.append(f"só na gerada {_fmt(so_ger)}")
+            saida.append(f"{campo}: " + "; ".join(partes))
+    return saida
+
+
+def _normalizar_decisao(texto: str) -> str | None:
+    """Interpreta o que o revisor escreveu na coluna ``decisao``.
+
+    Args:
+        texto: Texto da coluna (``certa``, ``errada``, ``ok``, ``falso positivo``...).
+
+    Returns:
+        ``"certa"``, ``"errada"`` ou None (vazia ou não reconhecida).
+    """
+    t = unicodedata.normalize("NFKD", (texto or "").strip().lower()).encode("ascii", "ignore").decode()
+    if not t:
+        return None
+    if t in ("certa", "certo", "correta", "correto", "ok", "sim", "c"):
+        return "certa"
+    if t in ("errada", "errado", "incorreta", "incorreto", "falso positivo", "fp", "nao", "e"):
+        return "errada"
+    return None
+
+
+def ler_decisoes(pasta: Path) -> dict[tuple[str, str], dict]:
+    """Lê as decisões já anotadas em ``revisao_manual.csv``.
+
+    Args:
+        pasta: Pasta dos resultados.
+
+    Returns:
+        Um dicionário por ``(id, SQL gerada normalizada)`` com a decisão
+        interpretada, o texto original e a observação. Vazio se o arquivo não
+        existir.
+    """
+    arquivo = pasta / ARQUIVO_REVISAO
+    if not arquivo.exists():
+        return {}
+    decisoes = {}
+    with open(arquivo, encoding="utf-8-sig", newline="") as f:
+        for r in csv.DictReader(f, delimiter=";"):
+            chave = (r.get("id", ""), chave_sql(r.get("sql_gerada")))
+            decisoes[chave] = {"decisao": _normalizar_decisao(r.get("decisao", "")),
+                               "texto": (r.get("decisao") or "").strip(),
+                               "observacao": (r.get("observacao") or "").strip()}
+    return decisoes
+
+
+def casos_para_revisao(registros: list[dict]) -> dict[tuple[str, str], dict]:
+    """Separa os possíveis falsos positivos para revisão manual.
+
+    São as tentativas julgadas corretas pela comparação de resultados cuja SQL
+    difere da referência na estrutura. Cada SQL distinta de cada pergunta aparece
+    uma vez, com as configurações e tentativas em que apareceu.
+
+    Args:
+        registros: Respostas da avaliação (sem a revisão aplicada).
+
+    Returns:
+        Um dicionário por ``(id, SQL gerada normalizada)``.
+    """
+    casos: dict[tuple[str, str], dict] = {}
+    analisadas: dict[tuple[str, str], list[str]] = {}
+    for r in registros:
+        for t in r["tentativas"]:
+            if not t["correta"] or not t["sql"]:
+                continue
+            chave = (r["id"], chave_sql(t["sql"]))
+            if chave not in analisadas:
+                analisadas[chave] = diferencas_estruturais(r["sql_referencia"], t["sql"])
+            if not analisadas[chave]:
+                continue
+            caso = casos.setdefault(chave, {
+                "id": r["id"], "nivel": r["nivel"], "pergunta": r["pergunta"],
+                "sql_referencia": r["sql_referencia"], "sql_gerada": t["sql"],
+                "diferencas": analisadas[chave], "onde": set(),
+            })
+            caso["onde"].add(f"{r['configuracao']}#{t['numero']}")
+    return casos
+
+
+def aplicar_revisao(registros: list[dict], decisoes: dict) -> list[dict]:
+    """Aplica as decisões da revisão manual aos acertos.
+
+    As tentativas marcadas como erradas passam a ``correta = False``, e os acertos
+    da primeira tentativa e da resposta final são refeitos.
+
+    Args:
+        registros: Respostas da avaliação.
+        decisoes: Saída de `ler_decisoes`.
+
+    Returns:
+        Cópia dos registros com as decisões aplicadas (os originais não mudam).
+    """
+    erradas = {k for k, d in decisoes.items() if d["decisao"] == "errada"}
+    if not erradas:
+        return registros
+    saida = []
+    for r in registros:
+        r = copy.deepcopy(r)
+        for t in r["tentativas"]:
+            if t["correta"] and (r["id"], chave_sql(t["sql"])) in erradas:
+                t["correta"] = False
+                t["revisada_errada"] = True
+        r["correta_primeira"] = r["tentativas"][0]["correta"]
+        r["correta_final"] = r["tentativas"][-1]["correta"]
+        saida.append(r)
+    return saida
+
+
+def escrever_revisao(casos: dict, decisoes: dict, pasta: Path) -> dict:
+    """Grava ``revisao_manual.csv``, preservando as decisões já anotadas.
+
+    Args:
+        casos: Saída de `casos_para_revisao`.
+        decisoes: Saída de `ler_decisoes`.
+        pasta: Pasta dos resultados.
+
+    Returns:
+        Contagens: ``casos``, ``certa``, ``errada`` e ``pendente``.
+    """
+    ordem = sorted(casos.values(), key=lambda c: (c["id"], c["sql_gerada"]))
+    contagem = Counter()
+    with open(pasta / ARQUIVO_REVISAO, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["id", "nivel", "pergunta", "onde_apareceu", "diferencas", "sql_referencia", "sql_gerada",
+                    "decisao", "observacao"])
+        for c in ordem:
+            d = decisoes.get((c["id"], chave_sql(c["sql_gerada"])), {})
+            contagem[d.get("decisao") or "pendente"] += 1
+            w.writerow([c["id"], c["nivel"], c["pergunta"], " ".join(sorted(c["onde"])), " | ".join(c["diferencas"]),
+                        c["sql_referencia"], c["sql_gerada"], d.get("texto", ""), d.get("observacao", "")])
+    return {"casos": len(ordem), "certa": contagem["certa"], "errada": contagem["errada"],
+            "pendente": contagem["pendente"]}
 
 
 # ------------------------------------------------------------------ execução
@@ -464,6 +771,8 @@ def calcular_metricas(registros: list[dict], k: int) -> dict:
             niveis[nivel] = (sum(r["correta_final"] for r in rn), len(rn))
         metricas[cfg_nome] = {
             "n": n, "acertos": acertos, "ex": acertos / n if n else 0.0, "p": p, "transicoes": dict(trans),
+            "ex_ic95": wilson(acertos, n), "p_ic95": wilson(primeira, n),
+            "niveis_ic95": {nv: wilson(a, t) for nv, (a, t) in niveis.items()},
             "q": q, "s": s, "n_corretas_julgadas": len(corretas), "n_erradas_julgadas": len(erradas),
             "q_camada2": q2, "s_camada2": s2,
             "prevista": prevista, "rejeicoes_camada1": rej_c1, "rejeicoes_camada2": rej_c2,
@@ -501,9 +810,15 @@ def comparacoes(registros: list[dict]) -> list[dict]:
         if a not in por or b not in por:
             continue
         comuns = sorted(set(por[a]) & set(por[b]))
+        ambas = sum(1 for i in comuns if por[a][i] and por[b][i])
         so_a = sum(1 for i in comuns if por[a][i] and not por[b][i])
         so_b = sum(1 for i in comuns if por[b][i] and not por[a][i])
-        linhas.append({"par": f"{a} x {b}", "n": len(comuns), "so_a": so_a, "so_b": so_b,
+        nenhuma = len(comuns) - ambas - so_a - so_b
+        # diferença (2ª - 1ª): positiva quando a segunda configuração acerta mais
+        ic = ic_diferenca_pareada(ambas, so_b, so_a, nenhuma)
+        linhas.append({"par": f"{a} x {b}", "n": len(comuns), "ambas": ambas, "so_a": so_a, "so_b": so_b,
+                       "nenhuma": nenhuma, "dif": ic[0] if ic else None,
+                       "dif_ic95": (ic[1], ic[2]) if ic else None,
                        "p": mcnemar_exato(so_a, so_b)})
     ajustados = holm([l["p"] for l in linhas]) if linhas else []
     for l, pa in zip(linhas, ajustados):
@@ -523,11 +838,38 @@ def _pct(x) -> str:
     return "n/d" if x is None else f"{100 * x:.1f}%"
 
 
+def _ic(par) -> str:
+    """Formata um intervalo de confiança de proporção para o Markdown.
+
+    Args:
+        par: Limites (inferior, superior) entre 0 e 1, ou None.
+
+    Returns:
+        Texto como ``"73.3–88.3%"``, ou ``"n/d"``.
+    """
+    return "n/d" if not par else f"{100 * par[0]:.1f}–{100 * par[1]:.1f}%"
+
+
+def _pp(x) -> str:
+    """Formata uma diferença de proporções em pontos percentuais, com sinal.
+
+    Args:
+        x: Diferença entre -1 e 1.
+
+    Returns:
+        Texto como ``"+32.0 p.p."``.
+    """
+    return f"{100 * x:+.1f} p.p."
+
+
 def escrever_relatorio(registros: list[dict], pasta: Path, k: int) -> Path:
     """Escreve os arquivos de resultado da avaliação.
 
     Gera ``relatorio.md`` (tabelas em Markdown), ``por_pergunta.csv``,
-    ``resumo.json`` (métricas e comparações) e ``tabelas_artigo.tex``.
+    ``resumo.json`` (métricas e comparações), ``tabelas_artigo.tex`` e
+    ``revisao_manual.csv``. Antes das métricas, aplica as decisões já anotadas
+    em ``revisao_manual.csv``: as respostas marcadas como erradas passam a
+    contar como erro em todas as tabelas.
 
     Args:
         registros: Respostas a incluir.
@@ -537,6 +879,14 @@ def escrever_relatorio(registros: list[dict], pasta: Path, k: int) -> Path:
     Returns:
         Caminho do ``relatorio.md``.
     """
+    # Revisão manual: os casos são apontados sobre as respostas originais; as decisões
+    # já anotadas em revisao_manual.csv corrigem os acertos antes das métricas.
+    decisoes = ler_decisoes(pasta)
+    casos = casos_para_revisao(registros)
+    revisao = escrever_revisao(casos, decisoes, pasta)
+    registros = aplicar_revisao(registros, decisoes)
+    pendentes = {k_ for k_ in casos if (decisoes.get(k_) or {}).get("decisao") is None}
+
     metricas = calcular_metricas(registros, k)
     pares = comparacoes(registros)
     L = [f"# Resultados da avaliação ({datetime.now():%d/%m/%Y %H:%M})", ""]
@@ -544,21 +894,27 @@ def escrever_relatorio(registros: list[dict], pasta: Path, k: int) -> Path:
         L += [f"Modelo do gerador: {registros[-1]['modelo_gerador']}. Limite de novas tentativas: k = {k}.",
               "O tempo de modelo soma a duração de cada chamada ao LLM, inclusive as que vieram do cache",
               "(o cache guarda a duração original), para a comparação entre configurações ser justa.", ""]
+    if revisao["pendente"]:
+        L += [f"**Atenção:** {revisao['pendente']} caso(s) aguardam revisão manual em `{ARQUIVO_REVISAO}` "
+              "e, por enquanto, contam como acerto. Veja a seção \"Revisão manual\" no fim.", ""]
     L += ["## Acurácia de execução", "",
-          "| Config. | Perguntas | Acurácia final | Acurácia da 1ª tentativa (p) | Chamadas (média) | Tempo de modelo (s) |",
-          "|---|---|---|---|---|---|"]
+          "Intervalos de confiança de 95% pelo método de Wilson.", "",
+          "| Config. | Perguntas | Acurácia final | IC 95% | Acurácia da 1ª tentativa (p) | IC 95% de p | Chamadas (média) | Tempo de modelo (s) |",
+          "|---|---|---|---|---|---|---|---|"]
     for c, m in metricas.items():
-        L.append(f"| {c} | {m['n']} | {_pct(m['ex'])} ({m['acertos']}) | {_pct(m['p'])} | {m['chamadas_media']:.2f} | {m['segundos_llm_media']:.1f} |")
+        L.append(f"| {c} | {m['n']} | {_pct(m['ex'])} ({m['acertos']}) | {_ic(m['ex_ic95'])} | {_pct(m['p'])} | "
+                 f"{_ic(m['p_ic95'])} | {m['chamadas_media']:.2f} | {m['segundos_llm_media']:.1f} |")
     niveis = sorted({n for m in metricas.values() for n in m["niveis"]})
     if niveis:
         L += ["", "## Acurácia por nível de dificuldade", "",
+              "Entre colchetes, o IC 95% de Wilson.", "",
               "| Config. | " + " | ".join(f"Nível {n}" for n in niveis) + " |",
               "|---|" + "---|" * len(niveis)]
         for c, m in metricas.items():
             celulas = []
             for n in niveis:
                 a, t = m["niveis"].get(n, (0, 0))
-                celulas.append(f"{_pct(a / t) if t else 'n/d'} ({a}/{t})")
+                celulas.append(f"{_pct(a / t) if t else 'n/d'} ({a}/{t}) [{_ic(m['niveis_ic95'].get(n))}]")
             L.append(f"| {c} | " + " | ".join(celulas) + " |")
     L += ["", "## O que a verificação fez", "",
           "Transições entre a primeira tentativa e a resposta final (c = certo, e = errado).", "",
@@ -590,24 +946,39 @@ def escrever_relatorio(registros: list[dict], pasta: Path, k: int) -> Path:
         a2, t2 = m["ex_baixas"]
         L.append(f"| {c} | {_pct(m['pct_baixa'])} | {_pct(a1 / t1) if t1 else 'n/d'} ({a1}/{t1}) | {_pct(a2 / t2) if t2 else 'n/d'} ({a2}/{t2}) |")
     if pares:
-        L += ["", "## Teste de McNemar exato (correção de Holm)", "",
-              "| Comparação | Perguntas | Só a 1ª acertou | Só a 2ª acertou | p | p ajustado (Holm) |",
-              "|---|---|---|---|---|---|"]
+        L += ["", "## Comparações pareadas: diferença de acurácia e teste de McNemar exato (correção de Holm)", "",
+              "Diferença = acurácia da 2ª configuração menos a da 1ª, com IC 95% de Newcombe para proporções pareadas.",
+              "Um IC que inclui zero, ou um p não significativo, não indica ausência de efeito: com cerca de 100",
+              "perguntas, o teste só detecta diferenças grandes.", "",
+              "| Comparação | Perguntas | Só a 1ª acertou | Só a 2ª acertou | Diferença | IC 95% da diferença | p | p ajustado (Holm) |",
+              "|---|---|---|---|---|---|---|---|"]
         for l in pares:
-            L.append(f"| {l['par']} | {l['n']} | {l['so_a']} | {l['so_b']} | {l['p']:.4f} | {l['p_holm']:.4f} |")
+            dif = "n/d" if l["dif"] is None else _pp(l["dif"])
+            ic = "n/d" if not l["dif_ic95"] else f"{_pp(l['dif_ic95'][0])} a {_pp(l['dif_ic95'][1])}"
+            L.append(f"| {l['par']} | {l['n']} | {l['so_a']} | {l['so_b']} | {dif} | {ic} | {l['p']:.4f} | {l['p_holm']:.4f} |")
+    L += ["", "## Revisão manual", "",
+          "Respostas julgadas certas pela comparação automática, mas cuja SQL difere da referência na estrutura",
+          "(tabelas, colunas, valores, agregações ou cláusulas). Podem ser falsos positivos: consultas diferentes",
+          f"que devolvem, por coincidência, o mesmo resultado. Cada SQL distinta aparece uma vez em `{ARQUIVO_REVISAO}`;",
+          "preencha a coluna `decisao` com `certa` ou `errada` e rode `relatorio` de novo. As marcadas como `errada`",
+          "passam a contar como erro em todas as tabelas acima (inclusive nas transições, em q e em s).", "",
+          "| Casos apontados | Revisados: certa | Revisados: errada | Pendentes |", "|---|---|---|---|",
+          f"| {revisao['casos']} | {revisao['certa']} | {revisao['errada']} | {revisao['pendente']} |"]
     destino = pasta / "relatorio.md"
     destino.write_text("\n".join(L) + "\n", encoding="utf-8")
 
     with open(pasta / "por_pergunta.csv", "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(["id", "nivel", "configuracao", "correta_final", "correta_primeira", "confianca",
-                    "tentativas", "chamadas", "segundos", "pergunta", "sql_final", "sql_referencia"])
+                    "tentativas", "chamadas", "segundos", "revisao_pendente", "pergunta", "sql_final", "sql_referencia"])
         for r in registros:
+            pendente = int((r["id"], chave_sql(r["sql_final"])) in pendentes)
             w.writerow([r["id"], r["nivel"], r["configuracao"], int(r["correta_final"]), int(r["correta_primeira"]),
-                        r["confianca"], r["n_tentativas"], r["chamadas"], r["segundos"], r["pergunta"],
+                        r["confianca"], r["n_tentativas"], r["chamadas"], r["segundos"], pendente, r["pergunta"],
                         r["sql_final"], r["sql_referencia"]])
     with open(pasta / "resumo.json", "w", encoding="utf-8") as f:
-        json.dump({"metricas": metricas, "mcnemar": pares}, f, ensure_ascii=False, indent=2, default=str)
+        json.dump({"metricas": metricas, "mcnemar": pares, "revisao_manual": revisao}, f,
+                  ensure_ascii=False, indent=2, default=str)
     escrever_tabelas_latex(metricas, pares, pasta)
     return destino
 
@@ -623,6 +994,35 @@ def _pc(x, casas: int = 1) -> str:
         Texto com vírgula decimal e ``\%``, como ``"82,0\%"``, ou ``"n/d"``.
     """
     return "n/d" if x is None else f"{100 * x:.{casas}f}".replace(".", ",") + "\\%"
+
+
+def _ic_tex(par) -> str:
+    r"""Formata um intervalo de confiança de proporção para o LaTeX.
+
+    Args:
+        par: Limites (inferior, superior) entre 0 e 1, ou None.
+
+    Returns:
+        Texto como ``"73,3--88,3"`` (em pontos percentuais), ou ``"n/d"``.
+    """
+    if not par:
+        return "n/d"
+    return f"{100 * par[0]:.1f}--{100 * par[1]:.1f}".replace(".", ",")
+
+
+def _pp_tex(x) -> str:
+    """Formata uma diferença de proporções em pontos percentuais, com sinal, para o LaTeX.
+
+    Args:
+        x: Diferença entre -1 e 1, ou None.
+
+    Returns:
+        Texto como ``"+32,0"`` ou ``"$-$4,0"``, ou ``"n/d"``.
+    """
+    if x is None:
+        return "n/d"
+    texto = f"{100 * abs(x):.1f}".replace(".", ",")
+    return ("$-$" if x < 0 else "+") + texto
 
 
 def _num(x, casas: int = 2) -> str:
@@ -641,10 +1041,11 @@ def _num(x, casas: int = 2) -> str:
 def escrever_tabelas_latex(metricas: dict, pares: list[dict], pasta: Path) -> Path:
     """Escreve as tabelas do artigo em ``tabelas_artigo.tex``, no estilo booktabs.
 
-    São três tabelas: acurácia por configuração e por nível
-    (``tab:resultados``), o verificador como classificador
-    (``tab:verificador``) e o teste de McNemar (``tab:mcnemar``). As duas
-    últimas só aparecem quando há dados para elas.
+    São três tabelas: acurácia por configuração e por nível, com o IC 95% de
+    Wilson da acurácia final (``tab:resultados``), o verificador como
+    classificador (``tab:verificador``) e as comparações pareadas, com a
+    diferença de acurácia, o IC 95% de Newcombe e o teste de McNemar
+    (``tab:mcnemar``). As duas últimas só aparecem quando há dados para elas.
 
     Args:
         metricas: Saída de `calcular_metricas`.
@@ -658,12 +1059,13 @@ def escrever_tabelas_latex(metricas: dict, pares: list[dict], pasta: Path) -> Pa
     L = ["% Gerado pelo SimJudge a partir de resultados/respostas.jsonl", ""]
     L += ["\\begin{table}[ht]", "\\centering", "\\caption{Acurácia de execução por configuração e por nível}",
           "\\label{tab:resultados}", "\\footnotesize",
-          "\\begin{tabular}{@{}l" + "r" * (3 + len(niveis)) + "@{}}", "\\toprule",
-          "\\textbf{Config.} & \\textbf{Final} & \\textbf{1ª tent.} & "
+          "\\begin{tabular}{@{}l" + "r" * (4 + len(niveis)) + "@{}}", "\\toprule",
+          "\\textbf{Config.} & \\textbf{Final} & \\textbf{IC 95\\%} & \\textbf{1ª tent.} & "
           + " & ".join(f"\\textbf{{N{n}}}" for n in niveis) + " & \\textbf{Cham.} \\\\", "\\midrule"]
     for c, m in metricas.items():
         celulas = [_pc(a / t) if t else "n/d" for a, t in (m["niveis"].get(n, (0, 0)) for n in niveis)]
-        L.append(f"{c} & {_pc(m['ex'])} & {_pc(m['p'])} & " + " & ".join(celulas) + f" & {_num(m['chamadas_media'])} \\\\")
+        L.append(f"{c} & {_pc(m['ex'])} & {_ic_tex(m.get('ex_ic95'))} & {_pc(m['p'])} & " + " & ".join(celulas)
+                 + f" & {_num(m['chamadas_media'])} \\\\")
     L += ["\\bottomrule", "\\end{tabular}", "\\end{table}", ""]
     com_juiz = {c: m for c, m in metricas.items() if m["q"] is not None or m["s"] is not None}
     if com_juiz:
@@ -678,12 +1080,15 @@ def escrever_tabelas_latex(metricas: dict, pares: list[dict], pasta: Path) -> Pa
                      f"{_num(m['q_camada2'])} & {_num(m['s_camada2'])} & {_pc(m['prevista'])} & {_pc(m['ex'])} \\\\")
         L += ["\\bottomrule", "\\end{tabular}", "\\end{table}", ""]
     if pares:
-        L += ["\\begin{table}[ht]", "\\centering", "\\caption{Teste de McNemar exato, com correção de Holm}",
+        L += ["\\begin{table}[ht]", "\\centering", "\\caption{Comparações pareadas: diferença de acurácia (B $-$ A, em p.p.), IC 95\\% de Newcombe e teste de McNemar exato com correção de Holm}",
               "\\label{tab:mcnemar}", "\\footnotesize",
-              "\\begin{tabular}{@{}lrrrr@{}}", "\\toprule",
-              "\\textbf{Comparação (A x B)} & \\textbf{Só A acertou} & \\textbf{Só B acertou} & $p$ & $p$ \\textbf{(Holm)} \\\\", "\\midrule"]
+              "\\begin{tabular}{@{}lrrrrrr@{}}", "\\toprule",
+              "\\textbf{Comparação (A x B)} & \\textbf{Só A acertou} & \\textbf{Só B acertou} & \\textbf{Diferença} & \\textbf{IC 95\\%} & $p$ & $p$ \\textbf{(Holm)} \\\\", "\\midrule"]
         for l in pares:
-            L.append(f"{l['par']} & {l['so_a']} & {l['so_b']} & {_num(l['p'], 3)} & {_num(l['p_holm'], 3)} \\\\")
+            ic = l.get("dif_ic95")
+            ic_txt = f"{_pp_tex(ic[0])} a {_pp_tex(ic[1])}" if ic else "n/d"
+            L.append(f"{l['par']} & {l['so_a']} & {l['so_b']} & {_pp_tex(l.get('dif'))} & {ic_txt} & "
+                     f"{_num(l['p'], 3)} & {_num(l['p_holm'], 3)} \\\\")
         L += ["\\bottomrule", "\\end{tabular}", "\\end{table}", ""]
     destino = pasta / "tabelas_artigo.tex"
     destino.write_text("\n".join(L), encoding="utf-8")

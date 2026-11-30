@@ -48,9 +48,15 @@ Deixe o computador ligado na tomada e desative a suspensão automática enquanto
    O `--novo` da primeira linha descarta o teste rápido. Durante a execução, o programa mostra quantas
    perguntas faltam e uma estimativa do tempo restante. A C3b é a mais lenta, porque troca de modelo a
    cada revisão.
-6. **Resultados.** Ao final, a pasta `resultados` tem o relatório, as tabelas em LaTeX para o artigo
-   (`tabelas_artigo.tex`) e o registro do ambiente (`ambiente.json`, com a placa de vídeo e as versões).
-   Compacte a pasta `resultados` inteira (e a pasta `conjuntos`, se ela foi editada) para o artigo final.
+6. **Revisão manual dos falsos positivos.** Abram `resultados\revisao_manual.csv` no Excel e marquem
+   cada caso como `certa` ou `errada` na coluna `decisao` (detalhes em "Revisão manual dos falsos
+   positivos", mais abaixo). Depois rodem `SimJudge.exe relatorio` (ou `python -m simjudge relatorio`)
+   para refazer o relatório e as tabelas com as decisões aplicadas. Enquanto houver casos pendentes, o
+   relatório avisa no topo.
+7. **Resultados.** Ao final, a pasta `resultados` tem o relatório, as tabelas em LaTeX para o artigo
+   (`tabelas_artigo.tex`, já com os intervalos de confiança) e o registro do ambiente (`ambiente.json`,
+   com a placa de vídeo e as versões). Compacte a pasta `resultados` inteira (e a pasta `conjuntos`, se
+   ela foi editada) para o artigo final.
 
 ## O que precisa (experimento completo)
 
@@ -66,8 +72,8 @@ Deixe o computador ligado na tomada e desative a suspensão automática enquanto
    `qwen2.5-coder:14b`, `gemma3:12b` e `bge-m3` (cerca de 18 GB).
 2. Monte a base de dados, escolhendo uma das opções:
    - **`preparar_dados.bat`**: baixa do DATASUS os arquivos `DOSC2018.dbc` a `DOSC2022.dbc`
-     (óbitos por UF de residência), a lista de municípios do IBGE e as tabelas da CID-10.
-     Esta é a base do artigo.
+     (óbitos por UF de residência), a lista de municípios do IBGE, as regiões de saúde
+     (base territorial do DATASUS) e as tabelas da CID-10. Esta é a base do artigo.
    - **`dados_exemplo.bat`**: gera uma base **sintética** em segundos, só para testar.
      Os números são inventados.
 3. **`verificar.bat`**: confere a base, o Ollama, os modelos e as 130 SQLs de referência.
@@ -78,6 +84,16 @@ Deixe o computador ligado na tomada e desative a suspensão automática enquanto
 Se o download do DATASUS falhar, baixe os arquivos manualmente em
 `ftp://ftp.datasus.gov.br/dissemin/publicos/SIM/CID10/DORES/` e coloque-os em `dados\brutos`.
 Também servem arquivos `.dbf` ou `.csv` (separados por `;`) com o mesmo nome, como `DOSC2020.csv`.
+
+### Regiões de saúde
+
+A tabela `municipios` traz `cod_regiao_saude` e `regiao_saude` (a Comissão Intergestores Regional
+de cada município). Elas vêm da base territorial do DATASUS, em
+`ftp://ftp.datasus.gov.br/territorio/tabelas/<ano>/`, usando o último ano do período (2022) ou o
+primeiro ano seguinte disponível. Se o download falhar, baixe o `.zip` desse endereço e coloque em
+`dados\brutos` os arquivos `tb_regsaud` e `rl_municip_regsaud` (`.dbf` ou `.csv`). Outra opção é
+criar `dados\brutos\regioes_saude.csv` com as colunas `cod_mun;cod_regiao_saude;regiao_saude`.
+Depois, rode `preparar_dados.bat` de novo. Na base sintética, as regiões são só de exemplo.
 
 ## As configurações
 
@@ -111,10 +127,36 @@ modelo ficam em cache (`dados\cache_llm.sqlite`), então repetir uma pergunta n�
 
 Arquivos gerados em `resultados`:
 
-- `relatorio.md`: tabelas prontas para o artigo (acurácia geral e por nível, transições certo/errado,
-  q, s, q2, s2, acurácia prevista e observada, aviso de baixa confiança, McNemar com correção de Holm).
-- `por_pergunta.csv`: uma linha por pergunta e configuração (abre no Excel).
-- `respostas.jsonl`: todas as tentativas, com SQL, decisões e acertos.
+- `relatorio.md`: tabelas prontas para o artigo:
+  - acurácia geral e por nível, com intervalo de confiança de 95% (Wilson);
+  - transições certo/errado;
+  - q, s, q2, s2 e acurácia prevista e observada;
+  - aviso de baixa confiança;
+  - comparações pareadas com a diferença de acurácia, IC 95% (Newcombe, método 10) e McNemar
+    exato com correção de Holm.
+- `tabelas_artigo.tex`: as mesmas tabelas em LaTeX (booktabs), com os ICs.
+- `ambiente.json`: placa de vídeo, versões do Ollama, dos modelos e das bibliotecas, e parâmetros usados.
+- `revisao_manual.csv`: possíveis falsos positivos para revisar (veja abaixo).
+- `por_pergunta.csv`: uma linha por pergunta e configuração (abre no Excel). A coluna
+  `revisao_pendente` marca as respostas que ainda esperam revisão.
+- `respostas.jsonl`: todas as tentativas, com SQL, decisões e acertos, sem a revisão manual aplicada.
+
+### Revisão manual dos falsos positivos
+
+Duas consultas diferentes podem devolver o mesmo resultado por coincidência. Exemplo: "quantos
+municípios tiveram óbito em 2020" e a mesma consulta filtrando 2019 dão o mesmo número, porque todo
+ano praticamente todos os municípios registram óbito. Por isso, toda tentativa julgada certa cuja SQL
+difere da referência na estrutura vai para `revisao_manual.csv`. "Estrutura", aqui, são as tabelas,
+colunas, valores literais, agregações e cláusulas. Cada SQL distinta aparece uma vez, com as
+diferenças encontradas e onde ela apareceu (por exemplo, `C3a#2` é a 2ª tentativa da C3a).
+
+1. Abra `revisao_manual.csv` no Excel e preencha a coluna `decisao` com `certa` ou `errada`
+   (a coluna `observacao` é livre).
+2. Rode `SimJudge.exe relatorio` (ou `python -m simjudge relatorio`).
+
+As respostas marcadas como `errada` passam a contar como erro em todas as tabelas, inclusive nas
+transições e em q e s. As decisões ficam guardadas quando o relatório é refeito. Enquanto houver
+casos pendentes, eles contam como acerto, e o relatório avisa no topo.
 
 A comparação de resultados segue o artigo: mesmo conjunto de linhas, sem depender de nomes ou ordem
 das colunas, números com tolerância de arredondamento, e ordem das linhas só quando a pergunta pede.

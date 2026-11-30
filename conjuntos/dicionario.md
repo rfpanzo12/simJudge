@@ -15,6 +15,7 @@
 - Município, por padrão, é o de residência (`cod_mun_res`). Expressões como "de", "moradores de" e "residentes em" indicam residência.
 - Use o município de ocorrência (`cod_mun_ocor`) só quando a pergunta disser "ocorreu em", "ocorreram em", "município de ocorrência" ou "onde ocorreram".
 - Para filtrar pelo nome, junte `municipios` pelo código (`m.cod_mun = o.cod_mun_res` ou `o.cod_mun_ocor`) e use o nome com acentos e a UF: `m.nome = 'Florianópolis' AND m.uf = 'SC'`.
+- Região de saúde é a do município de residência: junte `municipios` por `m.cod_mun = o.cod_mun_res` e use `m.regiao_saude` (escreva o nome exatamente como aparece na lista de valores do esquema). "Por região de saúde" agrupa por `m.regiao_saude`.
 - Óbitos fora de Santa Catarina: `cod_mun_ocor NOT LIKE '42%'`. Em outro estado específico, junte `municipios` pelo `cod_mun_ocor` e filtre `m.uf`.
 
 ## Idade e sexo

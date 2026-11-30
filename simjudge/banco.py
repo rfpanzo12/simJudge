@@ -33,6 +33,7 @@ COLUNAS_CATEGORICAS = {
     ("obitos", "circunstancia"),
     ("municipios", "nome"),
     ("municipios", "uf"),
+    ("municipios", "regiao_saude"),
     ("cid10_capitulos", "capitulo"),
     ("causas_mencionadas", "linha"),
 }
@@ -63,6 +64,8 @@ COMENTARIOS = {
     "municipios.cod_mun": "código IBGE de 6 dígitos (liga a cod_mun_res e cod_mun_ocor)",
     "municipios.nome": "nome oficial, com acentos (ex.: 'Florianópolis')",
     "municipios.uf": "sigla da UF (ex.: 'SC', 'PR')",
+    "municipios.cod_regiao_saude": "código da região de saúde (CIR) na base territorial do DATASUS",
+    "municipios.regiao_saude": "nome da região de saúde (CIR) do município, como na base territorial do DATASUS",
     "cid10_capitulos": "Capítulos da CID-10 com a faixa de categorias (extremos incluídos)",
     "cid10_capitulos.capitulo": "algarismo romano (ex.: 'IX')",
     "cid10_capitulos.numero": "número do capítulo (1 a 22)",
@@ -193,6 +196,11 @@ class Banco:
             if tabela in self.tabelas:
                 vals = self._con.execute(f'SELECT DISTINCT "{coluna}" FROM "{tabela}" WHERE "{coluna}" IS NOT NULL').fetchall()
                 self.valores_categoricos.setdefault(coluna, set()).update(str(v[0]) for v in vals)
+        self.regioes_sc: list[str] = []
+        if "regiao_saude" in {c for c, _ in self.colunas.get("municipios", [])}:
+            self.regioes_sc = [r[0] for r in self._con.execute(
+                "SELECT DISTINCT regiao_saude FROM municipios WHERE uf = 'SC' AND regiao_saude IS NOT NULL ORDER BY 1"
+            ).fetchall()]
         self.categorias_cid = {r[0] for r in self._con.execute("SELECT categoria FROM cid10_categorias").fetchall()}
         # Códigos de 4 caracteres aceitos: subcategorias oficiais (se baixadas)
         # mais todos os códigos que aparecem na base.
@@ -227,6 +235,8 @@ class Banco:
             for i, (col, tipo) in enumerate(cols):
                 virgula = "," if i < len(cols) - 1 else ""
                 coment = COMENTARIOS.get(f"{tabela}.{col}")
+                if tabela == "municipios" and col == "regiao_saude" and self.regioes_sc:
+                    coment = f"{coment}; em SC: " + ", ".join(f"'{r}'" for r in self.regioes_sc)
                 linhas.append(f"  {col} {tipo}{virgula}" + (f"  -- {coment}" if coment else ""))
             linhas.append(");")
             partes.append("\n".join(linhas))

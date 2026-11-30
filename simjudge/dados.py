@@ -375,32 +375,210 @@ ORDER BY id_obito, linha, codigo
 """
 
 
-# ----------------------------------------------------------- tabelas apoio
-def carregar_municipios(con, pasta_brutos: Path, sintetico: bool, log=print) -> str:
-    """Cria a tabela ``municipios``.
-
-    Com dados sintéticos, usa a lista de exemplo do pacote. Com dados reais, usa
-    a lista do IBGE (baixada uma vez para a pasta de brutos), com códigos de 6
-    dígitos. Sem nenhuma lista, cria a tabela só com os códigos que aparecem na
-    base e nomes vazios.
+# ------------------------------------------------------- regiões de saúde
+def _ler_tabela_territorial(caminho: Path) -> list[dict]:
+    """Lê uma tabela da base territorial do DATASUS.
 
     Args:
-        con: Conexão com a base em construção.
-        pasta_brutos: Pasta onde fica ``municipios_ibge.json``.
-        sintetico: Se a base é sintética.
+        caminho: Arquivo ``.dbf`` ou ``.csv`` (separado por ``;``, em UTF-8 ou
+            Latin-1).
+
+    Returns:
+        Uma lista de linhas, com os nomes das colunas em maiúsculas.
+    """
+    if caminho.suffix.lower() == ".dbf":
+        from dbfread import DBF
+        return [{k.upper(): v for k, v in r.items()} for r in DBF(str(caminho), encoding="latin-1", char_decode_errors="replace")]
+    bruto = caminho.read_bytes()
+    try:
+        texto = bruto.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        texto = bruto.decode("latin-1")
+    leitor = csv.DictReader(io.StringIO(texto), delimiter=";")
+    return [{(k or "").strip().upper(): (v or "").strip() for k, v in r.items()} for r in leitor]
+
+
+def _coluna(linhas: list[dict], *preferidas: str, contendo: str | None = None) -> str | None:
+    """Escolhe uma coluna pelo nome.
+
+    Args:
+        linhas: Linhas lidas por `_ler_tabela_territorial`.
+        *preferidas: Nomes exatos, em ordem de preferência.
+        contendo: Trecho do nome, usado se nenhum nome exato existir.
+
+    Returns:
+        O nome da coluna, ou None.
+    """
+    if not linhas:
+        return None
+    nomes = list(linhas[0].keys())
+    for p in preferidas:
+        if p in nomes:
+            return p
+    if contendo:
+        for n in nomes:
+            if contendo in n:
+                return n
+    return None
+
+
+def _achar(pasta: Path, nome: str) -> Path | None:
+    """Procura um arquivo da base territorial pelo nome, em qualquer caixa.
+
+    Args:
+        pasta: Pasta onde procurar (inclui as subpastas).
+        nome: Nome do arquivo sem extensão, em minúsculas.
+
+    Returns:
+        O primeiro ``.dbf`` ou ``.csv`` com esse nome, ou None.
+    """
+    for ext in (".dbf", ".DBF", ".csv", ".CSV"):
+        for p in pasta.rglob(f"*{ext}"):
+            if p.stem.lower() == nome:
+                return p
+    return None
+
+
+def _regioes_da_pasta(pasta: Path) -> dict[str, tuple[str, str]] | None:
+    """Monta as regiões de saúde a partir de ``tb_regsaud`` e ``rl_municip_regsaud``.
+
+    Args:
+        pasta: Pasta com os dois arquivos (inclui as subpastas).
+
+    Returns:
+        Um dicionário ``{cod_mun: (cod_regiao, nome_regiao)}``, ou None se os
+        arquivos ou as colunas esperadas não forem encontrados.
+    """
+    rl, tb = _achar(pasta, "rl_municip_regsaud"), _achar(pasta, "tb_regsaud")
+    if not rl or not tb:
+        return None
+    rel, reg = _ler_tabela_territorial(rl), _ler_tabela_territorial(tb)
+    c_mun = _coluna(rel, "CO_MUNICIP", contendo="MUNIC")
+    c_reg_rel = _coluna(rel, "CO_REGSAUD", contendo="REGSAUD")
+    c_reg = _coluna(reg, "CO_REGSAUD", contendo="REGSAUD")
+    c_nome = _coluna(reg, "DS_NOME", "DS_NOMEPAD", "NO_REGSAUD", contendo="NOME")
+    if not all((c_mun, c_reg_rel, c_reg, c_nome)):
+        return None
+    nomes = {str(r[c_reg]).strip(): str(r[c_nome]).strip() for r in reg}
+    saida = {}
+    for r in rel:
+        mun, codigo = str(r[c_mun]).strip()[:6], str(r[c_reg_rel]).strip()
+        if mun and codigo:
+            saida[mun] = (codigo, nomes.get(codigo, ""))
+    return saida or None
+
+
+def _baixar_base_territorial(ano: int, destino: Path, log=print) -> bool:
+    """Baixa e extrai a base territorial do DATASUS de um ano.
+
+    Procura o ``.zip`` em ``ftp://ftp.datasus.gov.br/territorio/tabelas/<ano>/`` e
+    extrai só ``tb_regsaud`` e ``rl_municip_regsaud``.
+
+    Args:
+        ano: Ano da base.
+        destino: Pasta onde extrair.
         log: Função para as mensagens de progresso.
 
     Returns:
-        A fonte usada: ``"IBGE"``, ``"lista de exemplo"`` ou
-        ``"somente códigos"``.
+        True se conseguiu baixar e extrair.
+    """
+    import ftplib
+
+    try:
+        with ftplib.FTP("ftp.datasus.gov.br", timeout=60) as ftp:
+            ftp.login()
+            ftp.cwd(f"/territorio/tabelas/{ano}")
+            zips = sorted(n for n in ftp.nlst() if n.lower().endswith(".zip"))
+            if not zips:
+                return False
+            local = destino / zips[-1]
+            destino.mkdir(parents=True, exist_ok=True)
+            with open(local, "wb") as f:
+                ftp.retrbinary(f"RETR {zips[-1]}", f.write)
+        with zipfile.ZipFile(local) as z:
+            for membro in z.namelist():
+                base = Path(membro).stem.lower()
+                if base in ("tb_regsaud", "rl_municip_regsaud") and Path(membro).suffix.lower() in (".dbf", ".csv"):
+                    (destino / Path(membro).name).write_bytes(z.read(membro))
+        local.unlink(missing_ok=True)
+        log(f"    base territorial do DATASUS ({ano}) baixada")
+        return True
+    except Exception as e:  # noqa: BLE001
+        log(f"    não consegui baixar a base territorial de {ano}: {e}")
+        return False
+
+
+def carregar_regioes_saude(pasta_brutos: Path, ano_ref: int, log=print) -> tuple[dict[str, tuple[str, str]], str]:
+    """Regiões de saúde (CIR) de cada município.
+
+    Procura nesta ordem: ``regioes_saude.csv`` em ``dados/brutos`` (colunas
+    ``cod_mun;cod_regiao_saude;regiao_saude``); os arquivos ``tb_regsaud`` e
+    ``rl_municip_regsaud`` já em ``dados/brutos`` ou em subpastas; o download da
+    base territorial do DATASUS, de ``ano_ref`` em diante.
+
+    Args:
+        pasta_brutos: Pasta dos arquivos brutos.
+        ano_ref: Primeiro ano da base territorial a tentar.
+        log: Função para as mensagens de progresso.
+
+    Returns:
+        O dicionário ``{cod_mun: (cod_regiao, nome_regiao)}`` (vazio se nada
+        funcionar) e a fonte usada.
+    """
+    simples = pasta_brutos / "regioes_saude.csv"
+    if simples.exists():
+        linhas = _ler_tabela_territorial(simples)
+        mapa = {r["COD_MUN"][:6]: (r.get("COD_REGIAO_SAUDE", ""), r.get("REGIAO_SAUDE", "")) for r in linhas if r.get("COD_MUN")}
+        if mapa:
+            return mapa, "regioes_saude.csv"
+    pasta = pasta_brutos / "territorial"
+    mapa = _regioes_da_pasta(pasta_brutos)
+    if mapa:
+        return mapa, "base territorial do DATASUS (arquivos locais)"
+    log("  baixando as regiões de saúde (base territorial do DATASUS)...")
+    for ano in range(ano_ref, datetime.now().year + 1):
+        if _baixar_base_territorial(ano, pasta, log):
+            mapa = _regioes_da_pasta(pasta)
+            if mapa:
+                return mapa, f"base territorial do DATASUS ({ano})"
+    log("  AVISO: sem regiões de saúde; a coluna regiao_saude ficará vazia. Veja o LEIA-ME para colocá-las à mão.")
+    return {}, "ausente"
+
+
+# ----------------------------------------------------------- tabelas apoio
+def carregar_municipios(con, pasta_brutos: Path, sintetico: bool, log=print, ano_ref: int = 2022) -> str:
+    """Cria a tabela ``municipios``, com a região de saúde de cada município.
+
+    Com dados sintéticos, usa a lista de exemplo do pacote (com regiões de
+    exemplo). Com dados reais, usa a lista do IBGE (baixada uma vez para a pasta
+    de brutos), com códigos de 6 dígitos, e as regiões de saúde da base
+    territorial do DATASUS (veja `carregar_regioes_saude`). Sem nenhuma lista,
+    cria a tabela só com os códigos que aparecem na base e nomes vazios.
+
+    Args:
+        con: Conexão com a base em construção.
+        pasta_brutos: Pasta onde ficam ``municipios_ibge.json`` e os arquivos
+            da base territorial.
+        sintetico: Se a base é sintética.
+        log: Função para as mensagens de progresso.
+        ano_ref: Ano da base territorial a usar (o último ano do período).
+
+    Returns:
+        A fonte dos municípios (``"IBGE"``, ``"lista de exemplo"`` ou
+        ``"somente códigos"``) e a das regiões de saúde, num só texto.
     """
     linhas: list[tuple[str, str, str]] = []
+    regioes: dict[str, tuple[str, str]] = {}
     fonte = ""
+    fonte_reg = ""
     if sintetico:
         with open(RECURSOS / "municipios_exemplo.csv", encoding="utf-8") as f:
             for r in csv.DictReader(f, delimiter=";"):
                 linhas.append((r["cod_mun"], r["nome"], r["uf"]))
+                if r.get("regiao_saude"):
+                    regioes[r["cod_mun"]] = (r["cod_regiao_saude"], r["regiao_saude"])
         fonte = "lista de exemplo"
+        fonte_reg = "regiões de exemplo"
     else:
         local = pasta_brutos / "municipios_ibge.json"
         if not local.exists():
@@ -417,9 +595,19 @@ def carregar_municipios(con, pasta_brutos: Path, sintetico: bool, log=print) -> 
         codigos = con.execute("SELECT DISTINCT cod_mun_res FROM obitos UNION SELECT DISTINCT cod_mun_ocor FROM obitos").fetchall()
         linhas = [(c[0], None, UF_POR_CODIGO.get((c[0] or "")[:2], "")) for c in codigos if c[0]]
         fonte = "somente códigos"
-    con.execute("CREATE OR REPLACE TABLE municipios (cod_mun VARCHAR, nome VARCHAR, uf VARCHAR)")
-    con.executemany("INSERT INTO municipios VALUES (?, ?, ?)", linhas)
-    return fonte
+    if not sintetico:
+        regioes, fonte_reg = carregar_regioes_saude(pasta_brutos, ano_ref, log)
+    completas = []
+    for cod, nome, uf in linhas:
+        cod_reg, nome_reg = regioes.get(cod, (None, None))
+        completas.append((cod, nome, uf, cod_reg or None, nome_reg or None))
+    con.execute("CREATE OR REPLACE TABLE municipios (cod_mun VARCHAR, nome VARCHAR, uf VARCHAR, "
+                "cod_regiao_saude VARCHAR, regiao_saude VARCHAR)")
+    con.executemany("INSERT INTO municipios VALUES (?, ?, ?, ?, ?)", completas)
+    sem = con.execute("SELECT COUNT(*) FROM municipios WHERE uf = 'SC' AND regiao_saude IS NULL").fetchone()[0]
+    if regioes and sem:
+        log(f"  AVISO: {sem} município(s) de SC sem região de saúde.")
+    return f"{fonte}; regiões de saúde: {fonte_reg}"
 
 
 def _ler_cid_oficial(pasta_brutos: Path, log=print) -> dict | None:
@@ -580,7 +768,7 @@ def preparar(cfg: Config, fonte: str = "auto", sintetico: bool = False, log=prin
                     "ALTER TABLE obitos DROP COLUMN LINHAII;")
         con.execute("DROP TABLE bruto")
 
-        fonte_mun = carregar_municipios(con, pasta_brutos, sintetico, log)
+        fonte_mun = carregar_municipios(con, pasta_brutos, sintetico, log, ano_ref=max(cfg.anos))
         fonte_cid = carregar_cid10(con, pasta_brutos, sintetico, log)
 
         total = con.execute("SELECT COUNT(*) FROM obitos").fetchone()[0]

@@ -1,38 +1,38 @@
-cod_mun;nome;uf;peso
-420910;Joinville;SC;9.0
-420540;Florianópolis;SC;8.0
-420240;Blumenau;SC;6.0
-421660;São José;SC;4.0
-420420;Chapecó;SC;3.5
-420820;Itajaí;SC;3.5
-420460;Criciúma;SC;3.0
-420890;Jaraguá do Sul;SC;2.5
-421190;Palhoça;SC;2.5
-420930;Lages;SC;2.5
-420200;Balneário Camboriú;SC;2.0
-420290;Brusque;SC;2.0
-421870;Tubarão;SC;1.7
-420140;Araranguá;SC;1.0
-420300;Caçador;SC;1.0
-420430;Concórdia;SC;1.0
-421480;Rio do Sul;SC;1.0
-421130;Navegantes;SC;1.0
-421580;São Bento do Sul;SC;1.0
-420230;Biguaçu;SC;1.0
-420590;Gaspar;SC;1.0
-420750;Indaial;SC;1.0
-420320;Camboriú;SC;1.0
-420700;Içara;SC;0.9
-421930;Videira;SC;0.8
-421950;Xanxerê;SC;0.8
-421010;Mafra;SC;0.8
-420380;Canoinhas;SC;0.8
-421720;São Miguel do Oeste;SC;0.7
-420940;Laguna;SC;0.7
-410690;Curitiba;PR;0
-411990;Ponta Grossa;PR;0
-410180;Araucária;PR;0
-431490;Porto Alegre;RS;0
-431410;Passo Fundo;RS;0
-355030;São Paulo;SP;0
-330455;Rio de Janeiro;RJ;0
+cod_mun;nome;uf;peso;cod_regiao_saude;regiao_saude
+420910;Joinville;SC;9.0;42011;Nordeste
+420540;Florianópolis;SC;8.0;42008;Grande Florianópolis
+420240;Blumenau;SC;6.0;42010;Médio Vale do Itajaí
+421660;São José;SC;4.0;42008;Grande Florianópolis
+420420;Chapecó;SC;3.5;42012;Oeste
+420820;Itajaí;SC;3.5;42007;Foz do Rio Itajaí
+420460;Criciúma;SC;3.0;42004;Carbonífera
+420890;Jaraguá do Sul;SC;2.5;42015;Vale do Itapocu
+421190;Palhoça;SC;2.5;42008;Grande Florianópolis
+420930;Lages;SC;2.5;42014;Serra Catarinense
+420200;Balneário Camboriú;SC;2.0;42007;Foz do Rio Itajaí
+420290;Brusque;SC;2.0;42010;Médio Vale do Itajaí
+421870;Tubarão;SC;1.7;42009;Laguna
+420140;Araranguá;SC;1.0;42006;Extremo Sul Catarinense
+420300;Caçador;SC;1.0;42003;Alto Vale do Rio do Peixe
+420430;Concórdia;SC;1.0;42001;Alto Uruguai Catarinense
+421480;Rio do Sul;SC;1.0;42002;Alto Vale do Itajaí
+421130;Navegantes;SC;1.0;42007;Foz do Rio Itajaí
+421580;São Bento do Sul;SC;1.0;42013;Planalto Norte
+420230;Biguaçu;SC;1.0;42008;Grande Florianópolis
+420590;Gaspar;SC;1.0;42010;Médio Vale do Itajaí
+420750;Indaial;SC;1.0;42010;Médio Vale do Itajaí
+420320;Camboriú;SC;1.0;42007;Foz do Rio Itajaí
+420700;Içara;SC;0.9;42004;Carbonífera
+421930;Videira;SC;0.8;42003;Alto Vale do Rio do Peixe
+421950;Xanxerê;SC;0.8;42016;Xanxerê
+421010;Mafra;SC;0.8;42013;Planalto Norte
+420380;Canoinhas;SC;0.8;42013;Planalto Norte
+421720;São Miguel do Oeste;SC;0.7;42005;Extremo Oeste
+420940;Laguna;SC;0.7;42009;Laguna
+410690;Curitiba;PR;0;;
+411990;Ponta Grossa;PR;0;;
+410180;Araucária;PR;0;;
+431490;Porto Alegre;RS;0;;
+431410;Passo Fundo;RS;0;;
+355030;São Paulo;SP;0;;
+330455;Rio de Janeiro;RJ;0;;

@@ -1,0 +1,12 @@
+# Ambiente e caches
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+
+# Dados baixados ou gerados (são grandes e se refazem com preparar_dados.bat)
+dados/
+
+# Resultados do experimento (refeitos com avaliar.bat)
+resultados/
